@@ -268,6 +268,13 @@ tr:last-child td{border-bottom:0}
 .qr-box{background:#fff;border:1px solid var(--line);padding:12px;border-radius:12px;display:inline-block;line-height:0}
 .qr-box img,.qr-box canvas{width:176px;height:176px}
 .qr-box.big img,.qr-box.big canvas{width:232px;height:232px}
+/* Pagamento Pix ao final da venda */
+.pix-card{border:2px solid var(--accent);max-width:640px}
+.pix-layout{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+.pix-valor{font-family:"Barlow Condensed","Barlow",sans-serif;font-size:42px;font-weight:700;line-height:1;color:var(--accent-text)}
+.pix-desc{font-weight:700;margin-top:6px;overflow-wrap:anywhere}
+.pix-code{width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.78rem;word-break:break-all;margin-top:12px}
+@media(max-width:520px){.pix-layout{justify-content:center;text-align:center}.pix-layout .row{justify-content:center}}
 @media(max-width:520px){.ticket-head{padding:16px 18px}.ticket-body{padding:18px}
   .ticket .perf{justify-content:center;text-align:center}
   .ticket .perf .row{justify-content:center}}
@@ -431,6 +438,7 @@ var DEFAULT_FIREBASE_CONFIG = {
 var DEFAULT_FIREBASE_CONFIG_JSON = JSON.stringify(DEFAULT_FIREBASE_CONFIG);
 function defaultConfig(){ return {
   nome:"Bilheteria VIP", logo:"", whatsappOficial:"", email:"", instagram:"", site:"", urlPublica:"",
+  chavePix:"protech.eletricabv@gmail.com", nomeRecebedorPix:"Bilheteria VIP", cidadePix:"Brasil",
   msgWhatsapp:"Olá, {nome}! 🎟️ Seu ingresso {tipo} para *{evento}* está confirmado.\nData: {data}\nLocal: {local}\nCódigo: {codigo}\nApresente seu ingresso virtual na portaria: {link}",
   msgEmailAssunto:"Seu ingresso para {evento} — Bilheteria VIP",
   msgDivulgacao:"Olá, {nome}! 🎟️ Temos um novo evento para você: *{evento}*\nData: {data}\nLocal: {local}\nGaranta seu ingresso com a Bilheteria VIP. É só responder esta mensagem!",
@@ -467,7 +475,7 @@ var ui = {view:"painel", menuOpen:false, menuCollapsed:false, sellType:"masculin
   commEventId:"", commSellerId:"", commInicio:"", commFim:"", commStatus:"", painelCommEventId:"atual",
   clientSearch:"", clientDivulgFilter:"", editingClientId:"", divulgEventId:"", sellClientId:"",
   loginMode:null, firebaseStatus:null, adminExists:false, probingFirebase:false, activatingFirestore:false,
-  sellDraft:null, migrationErrors:null, lastSyncErrorAt:0};
+  sellDraft:null, migrationErrors:null, lastSyncErrorAt:0, lastPix:null};
 /* Perfil do operador confirmado NO Firestore (documento usuarios/{uid}).
    Sem isso, mesmo com login do Firebase Authentication, o banco recusa
    as gravações pelas regras — então o sistema NÃO se considera conectado
@@ -1090,6 +1098,128 @@ function drawQR(el, text){
   if(window.QRCode){ try{ new QRCode(el,{text:text,width:240,height:240,correctLevel:QRCode.CorrectLevel.M}); return; }catch(e){} }
   el.innerHTML='<div style="color:#111;line-height:1.35;padding:18px;font-weight:800;word-break:break-all;max-width:200px">'+esc(text)+'</div>';
 }
+/* ============ Pagamento Pix ao final da venda ============
+   QR Code Pix estatico (BR Code / EMV) gerado no aparelho, sem API:
+   valor total da venda + descricao com o evento e o genero/tipo do
+   ingresso (campo 02 do merchant account info, que o banco do
+   comprador mostra na tela de pagamento e no comprovante).
+   Chave/nome/cidade ficam em Configuracoes > Pagamento Pix. */
+function campoEMVPix(id,valor){ valor=String(valor); return id+String(valor.length).padStart(2,"0")+valor; }
+function crc16Pix(texto){
+  var crc=0xFFFF;
+  for(var i=0;i<texto.length;i++){
+    crc^=texto.charCodeAt(i)<<8;
+    for(var j=0;j<8;j++) crc=(crc&0x8000)?((crc<<1)^0x1021):(crc<<1);
+    crc&=0xFFFF;
+  }
+  return ("0000"+crc.toString(16).toUpperCase()).slice(-4);
+}
+function textoPixSeguro(s,max,fallback){
+  var t=semAcento(s).toUpperCase().replace(/[^A-Z0-9 ]/g," ").replace(/\s+/g," ").trim().slice(0,max).trim();
+  return t||fallback||"BILHETERIA VIP";
+}
+function descricaoPixVenda(evNome,tipo,qtd){
+  var desc=(qtd>1?qtd+"x ":"")+"Ingresso "+(TYPE_LABEL[tipo]||tipo)+" - "+(evNome||"Evento");
+  return semAcento(desc).toUpperCase().replace(/[^A-Z0-9 \-]/g," ").replace(/\s+/g," ").trim();
+}
+function gerarCodigoPix(valor,descricao,txid){
+  var chave=String(state.config.chavePix||"").trim();
+  valor=Number(valor)||0;
+  if(!chave||valor<=0) return "";
+  var conta=campoEMVPix("00","br.gov.bcb.pix")+campoEMVPix("01",chave);
+  if(descricao){
+    /* O campo 26 inteiro tem no maximo 99 caracteres: a descricao
+       entra truncada para caber junto da chave (o tipo do ingresso
+       vem primeiro, entao ele nunca e cortado). */
+    var maxDesc=99-conta.length-4;
+    if(maxDesc>0) conta+=campoEMVPix("02",descricao.slice(0,maxDesc).trim());
+  }
+  var tx=String(txid||"").replace(/[^A-Za-z0-9]/g,"").slice(0,25)||"***";
+  var payload=campoEMVPix("00","01")+campoEMVPix("26",conta)+
+    campoEMVPix("52","0000")+campoEMVPix("53","986")+
+    campoEMVPix("54",valor.toFixed(2))+campoEMVPix("58","BR")+
+    campoEMVPix("59",textoPixSeguro(state.config.nomeRecebedorPix||state.config.nome,25,"BILHETERIA VIP"))+
+    campoEMVPix("60",textoPixSeguro(state.config.cidadePix,15,"BRASIL"))+
+    campoEMVPix("62",campoEMVPix("05",tx))+"6304";
+  return payload+crc16Pix(payload);
+}
+function montarPixVenda(ev,tipo,qtd,valorTotal,codigos,whatsapp){
+  valorTotal=round2(Number(valorTotal)||0);
+  if(valorTotal<=0) return null;
+  var descricao=descricaoPixVenda(ev?ev.nome:"",tipo,qtd);
+  /* Mostra na tela a mesma descricao que o banco recebe (truncada
+     no limite do campo 26 do BR Code, conforme o tamanho da chave). */
+  var maxDesc=99-(18+4+String(state.config.chavePix||"").trim().length)-4;
+  if(maxDesc>0) descricao=descricao.slice(0,maxDesc).trim();
+  var txid=(codigos&&codigos[0]?codigos[0]:"").replace(/[^A-Za-z0-9]/g,"").slice(0,25);
+  return {valor:valorTotal,descricao:descricao,evento:ev?ev.nome:"",tipo:tipo,qtd:qtd,
+    chave:String(state.config.chavePix||"").trim(),whatsapp:whatsapp||"",
+    codigo:gerarCodigoPix(valorTotal,descricao,txid)};
+}
+function pixWhatsLink(p){
+  var num=digits(p.whatsapp); if(num.length<=11) num="55"+num;
+  var msg="Olá! Para confirmar seu ingresso, pague no Pix:\n\n"+
+    "*Valor:* "+money(p.valor)+"\n*Descrição:* "+p.descricao+"\n*Chave Pix:* "+p.chave+
+    "\n\n*Código Pix copia e cola:*\n"+p.codigo+
+    "\n\nDepois de pagar, envie o comprovante aqui. Obrigado!";
+  return "https://wa.me/"+num+"?text="+encodeURIComponent(msg);
+}
+function pixCardHtml(p,comFechar){
+  if(!p) return "";
+  if(!p.codigo)
+    return '<div class="card section pix-card" id="pix-venda"><h3>Pagamento Pix</h3>'+
+      '<p class="small muted" style="margin-top:8px">Não gerei o QR Code porque a <b>chave Pix</b> está vazia. '+
+      'O administrador cadastra em <b>Configurações → Pagamento Pix</b> e o QR passa a sair ao final de toda venda em Pix.</p></div>';
+  return '<div class="card section pix-card no-print" id="pix-venda">'+
+    '<div class="row between" style="margin-bottom:6px"><h3>Pagamento Pix</h3>'+
+    (comFechar?'<button class="btn small ghost" onclick="closeLastPix()">Fechar</button>':"")+'</div>'+
+    '<p class="small muted" style="margin-bottom:14px">Mostre o QR Code para o comprador pagar no app do banco. '+
+    'O valor e a descrição já vão preenchidos. <b>Confira o comprovante antes de enviar ou entregar o ingresso.</b></p>'+
+    '<div class="pix-layout"><div class="qr-box big" data-qr="'+esc(p.codigo)+'"></div>'+
+    '<div style="flex:1;min-width:210px"><div class="small muted">Valor a pagar</div>'+
+    '<div class="pix-valor">'+money(p.valor)+'</div>'+
+    '<div class="pix-desc">'+esc(p.descricao)+'</div>'+
+    '<div class="small muted" style="margin-top:6px">'+esc(p.evento)+' · Ingresso '+esc(TYPE_LABEL[p.tipo]||p.tipo)+
+    (p.qtd>1?" · "+p.qtd+" ingressos":"")+'<br>Chave Pix: <b>'+esc(p.chave)+'</b></div>'+
+    '<div class="row" style="margin-top:14px">'+
+    '<button class="btn primary small" data-pix="'+esc(p.codigo)+'" onclick="copyPixCode(this)">Copiar código Pix</button>'+
+    (p.whatsapp?'<a class="btn wa small" target="_blank" rel="noopener" href="'+pixWhatsLink(p)+'">Enviar Pix no WhatsApp</a>':"")+
+    '</div></div></div>'+
+    '<textarea class="pix-code" rows="3" readonly aria-label="Código Pix copia e cola" onclick="this.select()">'+esc(p.codigo)+'</textarea>'+
+    '<div class="small muted" style="margin-top:6px">Se o comprador estiver longe, envie o código copia e cola acima (ou pelo botão do WhatsApp).</div></div>';
+}
+function copyPixCode(btn){
+  var codigo=btn.getAttribute("data-pix")||"";
+  function ok(){ toast("Código Pix copiado! Cole no app do banco."); }
+  function manual(){
+    var ta=document.createElement("textarea"); ta.value=codigo;
+    ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta);
+    ta.focus(); ta.select();
+    try{ if(document.execCommand("copy")){ ok(); } else toast("Toque e segure no código para copiar.","err"); }
+    catch(e){ toast("Toque e segure no código para copiar.","err"); }
+    document.body.removeChild(ta);
+  }
+  if(navigator.clipboard&&navigator.clipboard.writeText)
+    navigator.clipboard.writeText(codigo).then(ok,manual);
+  else manual();
+}
+function closeLastPix(){ ui.lastPix=null; render(); }
+function showPixTicket(id){
+  var t=state.tickets.find(function(x){return x.id===id;}); if(!t) return;
+  var p=montarPixVenda(eventById(t.eventoId),t.tipo,1,t.valor,[t.codigo],t.whatsapp);
+  if(!p) return toast("Este ingresso não tem valor para gerar o Pix.","err");
+  $("modal-root").innerHTML='<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal" style="background:transparent;border:0;box-shadow:none;padding:0">'+
+    pixCardHtml(p,false)+
+    '<div class="row" style="justify-content:center"><button class="btn" onclick="closeModal()">Fechar</button></div></div></div>';
+  afterRender();
+}
+function scrollAposVenda(){
+  setTimeout(function(){
+    var el=document.getElementById("pix-venda");
+    if(el&&ui.lastPix) el.scrollIntoView({behavior:"smooth",block:"start"});
+    else window.scrollTo(0,document.body.scrollHeight);
+  },60);
+}
 /* Endereço público do sistema para o link/QR do ingresso virtual.
    1) URL pública configurada manualmente em Configurações vence.
    2) Sem configuração manual, se o sistema estiver aberto no endereço
@@ -1542,7 +1672,7 @@ function viewVender(){
     '<button class="btn primary" style="width:100%" onclick="doSell()">'+(ehCortesia?"Emitir cortesia com QR Code":"Gerar ingresso(s) com QR Code")+'</button></div>';
   if(ui.lastGenerated.length){
     var qtdGerados=ui.lastGenerated.length;
-    html+='<div class="section"><div class="row between no-print" style="margin-bottom:12px">'+
+    html+='<div class="section">'+(ui.lastPix?pixCardHtml(ui.lastPix,true):"")+'<div class="row between no-print" style="margin-bottom:12px">'+
       '<h3 style="font-size:22px">Ingresso(s) gerado(s) — imprima ou envie agora</h3>'+
       (canPrintTickets()?'<button class="btn primary" onclick="printLastGenerated()">'+(qtdGerados>1?"Imprimir cupons ("+qtdGerados+")":"Imprimir cupom")+' — papel '+papelCupomAtual()+'mm</button>':"")+
       '</div>'+
@@ -1652,6 +1782,7 @@ function doSell(){
     state.tickets.push(t); ids.push(t.id);
   }
   ui.lastGenerated=ids; ui.sellDraft=null;
+  ui.lastPix=pag==="pix"?montarPixVenda(ev,ui.sellType,qtd,valorTotal,ids.map(function(id){var x=state.tickets.find(function(y){return y.id===id;});return x?x.codigo:"";}),wa):null;
   var commTotal=round2(ids.reduce(function(soma,id){
     var x=state.tickets.find(function(y){return y.id===id;});
     return soma+(x?Number(x.comissaoValor)||0:0); },0));
@@ -1661,8 +1792,8 @@ function doSell(){
     audit("Gerou ingresso", qtd+"x "+TYPE_LABEL[ui.sellType]+" para "+nome+" ("+ev.nome+", "+PAY_LABEL[pag]+", "+money(valorTotal)+(commTotal>0?", comissão "+money(commTotal):"")+")");
   save(); render(); toast(ui.sellType==="cortesia"
     ? qtd+" cortesia(s) emitida(s)! Imprima o cupom ou envie pelo seu WhatsApp e/ou e-mail abaixo."
-    : qtd+" ingresso(s) gerado(s)!"+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+" Imprima o cupom ou envie pelo WhatsApp e/ou e-mail abaixo.");
-  window.scrollTo(0,document.body.scrollHeight);
+    : qtd+" ingresso(s) gerado(s)!"+(pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+" Imprima o cupom ou envie pelo WhatsApp e/ou e-mail abaixo.");
+  scrollAposVenda();
   maybeAutoPrint(ids);
 }
 
@@ -1692,6 +1823,7 @@ function sendButtonsHtml(t){
       html+='<button class="btn small" onclick="sendEmailJs(\''+t.id+'\')">Enviar e-mail automático</button>';
     html+='<a class="btn small" href="'+mailLink(t)+'">Enviar por e-mail</a>';
   }
+  if(t.pagamento==="pix") html+='<button class="btn small" onclick="showPixTicket(\''+t.id+'\')">QR Code Pix</button>';
   html+='<button class="btn small ghost" onclick="showTicket(\''+t.id+'\')">Ver ingresso virtual</button></div>';
   return html;
 }
@@ -2570,6 +2702,12 @@ function viewConfig(){
     '<input id="cfg-url" value="'+esc(c.urlPublica)+'" placeholder="Ex.: https://seuusuario.github.io/bilheteria-vip/">'+
     '<div class="small muted">É o endereço onde este sistema fica publicado. O link enviado no WhatsApp/e-mail abre o ingresso virtual do comprador com o QR Code. <b>Pode deixar vazio:</b> na versão web publicada no GitHub Pages, o sistema usa o próprio endereço automaticamente. Só preencha se publicar em outro endereço (domínio próprio, por exemplo).</div></div></div>'+
 
+    '<div class="card section"><h3>Pagamento Pix</h3>'+
+    '<p class="small muted" style="margin-bottom:12px">Ao final de toda venda com pagamento <b>Pix</b>, o sistema gera um <b>QR Code Pix</b> com o <b>valor total da venda</b> e a descrição do <b>evento e do tipo do ingresso</b> (ex.: <code>INGRESSO MASCULINO - NOME DA FESTA</code>), para o comprador pagar no app do banco. A descrição aparece na tela de pagamento e no comprovante dele.</p>'+
+    '<div class="grid2"><div class="field"><label>Chave Pix (recebe o pagamento)</label><input id="cfg-pix-chave" value="'+esc(c.chavePix||"")+'" placeholder="e-mail, telefone, CPF/CNPJ ou chave aleatória"><div class="small muted">Padrão: a chave já usada no catálogo ProTech. Troque aqui se a bilheteria receber em outra conta.</div></div>'+
+    '<div class="field"><label>Nome do recebedor</label><input id="cfg-pix-nome" value="'+esc(c.nomeRecebedorPix||"")+'" placeholder="Bilheteria VIP"></div>'+
+    '<div class="field"><label>Cidade do recebedor</label><input id="cfg-pix-cidade" value="'+esc(c.cidadePix||"")+'" placeholder="Brasil"></div></div></div>'+
+
     '<div class="card section"><h3>Mensagens do ingresso</h3>'+
     '<p class="small muted">Variáveis que o sistema troca sozinho: <code>{nome}</code> <code>{evento}</code> <code>{tipo}</code> <code>{codigo}</code> <code>{data}</code> <code>{local}</code> <code>{link}</code>. O WhatsApp abre no aparelho do vendedor, com a mensagem pronta para o comprador — <b>sem API</b>, sai do número do próprio vendedor.</p>'+
     '<div class="field"><label>Texto do WhatsApp</label><textarea id="cfg-msg-wa" rows="5">'+esc(c.msgWhatsapp)+'</textarea></div>'+
@@ -2681,6 +2819,9 @@ function saveConfig(){
     return toast("Informe um valor padrão de comissão válido (zero ou maior) em Comissão de vendas.","err");
   if(comissaoTipo==="percentual"&&comissaoValorPadrao>100)
     return toast("O percentual padrão de comissão deve ficar entre 0 e 100%.","err");
+  var chavePix=$("cfg-pix-chave")?$("cfg-pix-chave").value.trim():"";
+  if(chavePix&&/\s/.test(chavePix))
+    return toast("A chave Pix não pode ter espaços. Confira em Pagamento Pix.","err");
   var novoFirebase=$("cfg-firebase")?$("cfg-firebase").value.trim():"";
   if(novoFirebase&&!parseFirebaseConfig(novoFirebase))
     return toast("Não consegui ler o novo firebaseConfig. Cole o objeto completo ou deixe o campo vazio para manter o projeto "+firebaseProjectId()+".","err");
@@ -2691,6 +2832,9 @@ function saveConfig(){
     c.whatsappOficial=$("cfg-wa").value.trim(); c.email=$("cfg-email").value.trim();
     c.instagram=$("cfg-insta").value.trim(); c.site=$("cfg-site").value.trim();
     c.urlPublica=$("cfg-url").value.trim();
+    if($("cfg-pix-chave")) c.chavePix=chavePix;
+    if($("cfg-pix-nome")) c.nomeRecebedorPix=$("cfg-pix-nome").value.trim()||"Bilheteria VIP";
+    if($("cfg-pix-cidade")) c.cidadePix=$("cfg-pix-cidade").value.trim()||"Brasil";
     c.msgWhatsapp=$("cfg-msg-wa").value; c.msgEmailAssunto=$("cfg-msg-assunto").value;
     c.msgEmail=$("cfg-msg-email").value;
     if($("cfg-msg-divulg")) c.msgDivulgacao=$("cfg-msg-divulg").value;
@@ -3339,6 +3483,7 @@ function doSellFirestore(ev,batch,d){
     tickets.forEach(function(t){ state.tickets.push(t); });
     batch["vendidos_"+tipo]=(Number(batch["vendidos_"+tipo])||0)+d.qtd;
     ui.lastGenerated=tickets.map(function(t){return t.id;});
+    ui.lastPix=d.pag==="pix"?montarPixVenda(ev,tipo,d.qtd,d.valorTotal,tickets.map(function(t){return t.codigo;}),d.wa):null;
     var commTotal=round2(tickets.reduce(function(soma,t){return soma+(Number(t.comissaoValor)||0);},0));
     if(tipo==="cortesia")
       audit("Emitiu cortesia",d.qtd+"x Cortesia para "+d.nome+" ("+ev.nome+", lote "+batch.nome+", emitida pelo administrador "+me().nome+")");
@@ -3346,8 +3491,8 @@ function doSellFirestore(ev,batch,d){
       audit("Gerou ingresso",d.qtd+"x "+TYPE_LABEL[tipo]+" para "+d.nome+" ("+ev.nome+", "+PAY_LABEL[d.pag]+", "+money(d.valorTotal)+(commTotal>0?", comissão "+money(commTotal):"")+")");
     save(); render(); toast(tipo==="cortesia"
       ? d.qtd+" cortesia(s) emitida(s) no Firestore! Imprima o cupom ou envie pelo seu WhatsApp e/ou e-mail abaixo."
-      : d.qtd+" ingresso(s) gerado(s) no Firestore!"+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+" Imprima o cupom ou envie pelo WhatsApp e/ou e-mail abaixo.");
-    window.scrollTo(0,document.body.scrollHeight);
+      : d.qtd+" ingresso(s) gerado(s) no Firestore!"+(d.pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+" Imprima o cupom ou envie pelo WhatsApp e/ou e-mail abaixo.");
+    scrollAposVenda();
     maybeAutoPrint(ui.lastGenerated.slice());
   }).catch(function(e){ toast("Venda não concluída: "+fsErr(e),"err"); });
 }
