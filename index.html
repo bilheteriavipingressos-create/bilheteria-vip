@@ -474,7 +474,7 @@ var ui = {view:"painel", menuOpen:false, menuCollapsed:false, sellType:"masculin
   editingUserId:"", editingEventId:"", reportEventId:"", checkResult:null, pendingCasal:null, scannerOn:false,
   commEventId:"", commSellerId:"", commInicio:"", commFim:"", commStatus:"", painelCommEventId:"atual",
   clientSearch:"", clientDivulgFilter:"", editingClientId:"", divulgEventId:"", sellClientId:"",
-  loginMode:null, firebaseStatus:null, adminExists:false, probingFirebase:false, activatingFirestore:false,
+  firebaseStatus:null, adminExists:false, probingFirebase:false, activatingFirestore:false,
   sellDraft:null, migrationErrors:null, lastSyncErrorAt:0, lastPix:null};
 /* Perfil do operador confirmado NO Firestore (documento usuarios/{uid}).
    Sem isso, mesmo com login do Firebase Authentication, o banco recusa
@@ -793,7 +793,7 @@ function readImage(input, cb){ var f=input.files&&input.files[0]; if(!f){cb("");
 </script>
 <script>
 "use strict";
-/* ============ Login / primeiro acesso ============ */
+/* ============ Login ============ */
 function render(){
   applyTheme(); stopScanner();
   var pub = publicTicketFromHash();
@@ -943,26 +943,16 @@ function renderLogin(){
   if(fsConfigured()&&state.config.firebaseAtivo&&ui.firebaseStatus===null){
     ui.firebaseStatus="verificando"; setTimeout(probeFirebaseSetup,0);
   }
-  var first = ui.loginMode ? ui.loginMode==="criar" : (state.users.length===0 && !ui.adminExists);
   var proj=firebaseProjectId();
   $("app").innerHTML =
   '<div class="login-wrap">'+dbLedHtml("login-led")+'<div class="card login-card">'+
     '<div class="login-brand">'+brandMark(92)+'<div><b>'+brandNameHtml(state.config.nome)+'</b>'+
     '<span class="small">Ingressos online</span></div></div>'+
-    (first
-      ? '<h2>Primeiro acesso</h2><p class="login-sub">Crie a conta do <b>Administrador</b> aqui: o sistema cria o login dele no banco de dados e migra automaticamente clientes, eventos e configurações deste aparelho. Antes, confira no Firebase as <b>regras publicadas</b> e o <b>Authentication (E-mail/senha) ativado</b> — se o indicador no canto superior direito estiver vermelho, toque nele para copiar as regras e verificar de novo.</p>'+
-        '<div class="field"><label>Seu nome</label><input id="adm-nome" autocomplete="name" placeholder="Ex.: Jackson"></div>'+
-        '<div class="field"><label>E-mail (login)</label><input id="adm-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
-        '<div class="field"><label>WhatsApp (com DDD)</label><input id="adm-wa" inputmode="tel" placeholder="98 98829-2633"></div>'+
-        '<div class="field"><label>Crie uma senha</label><input id="adm-senha" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres"></div>'+
-        '<button class="btn primary" style="width:100%" onclick="createAdmin()">Criar administrador e entrar</button>'+
-        '<button class="btn ghost" style="width:100%;margin-top:8px" onclick="ui.loginMode=\'entrar\';render()">Já tenho login — Entrar</button>'
-      : '<h2>Entrar</h2><p class="login-sub">Use o e-mail e a senha que o administrador cadastrou para você — esse é o <b>login do banco de dados</b>. O projeto <b>'+esc(proj)+'</b> já está configurado — não precisa colar nada.</p>'+
+    '<h2>Entrar</h2><p class="login-sub">Use o e-mail e a senha que o administrador cadastrou para você — esse é o <b>login do banco de dados</b>. O projeto <b>'+esc(proj)+'</b> já está configurado — não precisa colar nada.</p>'+
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha? Peça ao administrador para redefinir em Usuários.</p>'+
-        '<button class="btn ghost" style="width:100%" onclick="ui.loginMode=\'criar\';render()">Primeiro acesso — criar administrador</button>')+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -972,36 +962,6 @@ function renderLogin(){
       ? '<button class="btn ghost" style="width:100%;margin-top:6px" onclick="restoreDefaultFirebase()">Voltar ao projeto padrão ('+esc(DEFAULT_FIREBASE_CONFIG.projectId)+')</button>' : '')+
     '</details></div>'
   +'</div></div>';
-}
-function createAdmin(){
-  if(ui.adminExists){
-    ui.loginMode="entrar"; render();
-    return toast("O administrador já foi criado neste projeto. Entre com o e-mail e a senha dele — não crie outro.","err");
-  }
-  var nome=$("adm-nome").value.trim(), email=$("adm-email").value.trim().toLowerCase(),
-      wa=$("adm-wa").value.trim(), senha=$("adm-senha").value;
-  if(!nome) return toast("Informe seu nome.","err");
-  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("Informe um e-mail válido.","err");
-  if(bancoLigado()&&senha.length<6)
-    return toast("A senha do administrador precisa de pelo menos 6 caracteres (exigência do Firebase).","err");
-  if(senha.length<4) return toast("A senha precisa de pelo menos 4 caracteres.","err");
-  /* Se já existe um administrador local com outro e-mail, não duplica:
-     atualiza os dados dele e segue para criar/entrar no banco. */
-  var u=state.users.find(function(x){return x.email===email;})
-     || state.users.find(function(x){return x.perfil==="administrador";});
-  if(u){ u.nome=nome; u.email=email; u.whatsapp=wa||u.whatsapp; u.senha=senha;
-    u.perfil="administrador"; u.ativo=true; normalizeUser(u); }
-  else{
-    u={id:uid("usr"),nome:nome,email:email,senha:senha,whatsapp:wa,perfil:"administrador",ativo:true,permissoes:defaultPerms("administrador"),comissaoModo:"padrao",comissaoValor:0,criadoEm:Date.now()};
-    state.users.push(u);
-  }
-  state.sessionUserId=u.id;
-  audit("Criou o administrador", nome); save(false);
-  ui.view="painel"; render();
-  if(bancoLigado()){
-    toast("Administrador salvo neste aparelho. Agora vou criar o login dele no banco e migrar os dados...");
-    activateFirestore({mode:"criar",nome:nome,email:email,whatsapp:wa,senha:senha});
-  }else toast("Bem-vindo(a), "+nome+"! Comece cadastrando um evento.");
 }
 function doLogin(){
   var email=$("login-email").value.trim().toLowerCase(), senha=$("login-senha").value;
@@ -1018,7 +978,7 @@ function doLogout(){ stopListeners(); state.sessionUserId=null; save(false);
   ui.firebaseStatus=null; fbListenerError=""; fbProfileOk=false; fbProfileUid="";
   ui.sellDraft=null; ui.migrationErrors=null;
   if(window.firebase&&firebase.apps.length){ try{firebase.auth().signOut();}catch(e){} }
-  fbAuthUser=null; ui.view="painel"; ui.loginMode="entrar"; render(); }
+  fbAuthUser=null; ui.view="painel"; render(); }
 
 /* ============ Estrutura do sistema ============ */
 var ICONS = {
@@ -3002,8 +2962,7 @@ function probeFirebaseSetup(){
   fbDb.collection("configuracoes").doc("bootstrap").get({source:"server"}).then(function(snap){
     if(done) return; done=true; clearTimeout(timer); ui.probingFirebase=false;
     ui.firebaseStatus="regras-ok"; ui.adminExists=!!snap.exists;
-    if(ui.adminExists&&!me()&&ui.loginMode!=="entrar"){ ui.loginMode="entrar"; render(); }
-    else if(me()&&ui.view==="config") render();
+    if(me()&&ui.view==="config") render();
     else updateDbLed();
   }).catch(function(e){
     if(done) return; done=true; clearTimeout(timer); ui.probingFirebase=false;
@@ -3054,7 +3013,7 @@ function fsErr(e,contexto){
   if(/auth\/invalid-credential|auth\/wrong-password|auth\/user-not-found|auth\/invalid-login-credentials/i.test(m))
     return contexto==="criar-admin"
       ? "este e-mail já tem login no Firebase, mas a senha digitada não é a dele. Use “Já tenho login — entrar e migrar dados” com a senha já criada, ou crie o administrador com outro e-mail."
-      : "e-mail ou senha incorretos, ou este login ainda não existe no banco. Confira a senha; se o administrador ainda não foi criado, use o primeiro acesso para criar.";
+      : "e-mail ou senha incorretos, ou este login ainda não existe no banco. Confira o e-mail e a senha, ou peça ao administrador para cadastrar você em Usuários.";
   if(/auth\/email-already-in-use/i.test(m))
     return "este e-mail já existe no Firebase Authentication. Use a opção Entrar com a senha já criada.";
   if(/auth\/weak-password/i.test(m))
@@ -3163,10 +3122,6 @@ function loginFirestore(email,senha){
       if(local&&!local.ativo)
         return toast("Este usuário foi desativado. Fale com o administrador.","err");
       toast("Não consegui entrar: "+fsErr(e),"err");
-      if(!ui.adminExists&&/invalid-credential|user-not-found|invalid-login-credentials/.test(code)){
-        ui.loginMode="criar"; render();
-        toast("Se o administrador ainda não foi criado, crie agora no primeiro acesso.","err");
-      }
     });
 }
 var authWatching=false;
