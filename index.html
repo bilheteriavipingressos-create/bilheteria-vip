@@ -4,6 +4,9 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
+<meta name="bilheteria-version" content="2.3" />
+<meta name="referrer" content="no-referrer" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://unpkg.com https://www.gstatic.com https://www.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.emailjs.com https://www.google.com https://recaptcha.google.com; frame-src https://www.google.com https://recaptcha.google.com; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'" />
 <link rel="icon" href="data:," />
 <title>Bilheteria VIP</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -14,6 +17,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check-compat.js"></script>
 <style>
 :root{
   color-scheme:light;
@@ -443,7 +447,7 @@ function defaultConfig(){ return {
   msgEmailAssunto:"Seu ingresso para {evento} — Bilheteria VIP",
   msgDivulgacao:"Olá, {nome}! 🎟️ Temos um novo evento para você: *{evento}*\nData: {data}\nLocal: {local}\nGaranta seu ingresso com a Bilheteria VIP. É só responder esta mensagem!",
   msgEmail:"Olá, {nome}!\n\nSeu ingresso {tipo} para {evento} está confirmado.\nData: {data}\nLocal: {local}\nCódigo: {codigo}\nIngresso virtual (QR Code): {link}\n\nApresente o QR Code na portaria. Bom evento!",
-  emailProvedor:"mailto", emailRemetente:"", emailServicoId:"", emailTemplateId:"", emailChavePublica:"",
+  emailProvedor:"mailto", emailRemetente:"", emailServicoId:"", emailTemplateId:"", emailChavePublica:"", appCheckSiteKey:"",
   emailObrigatorio:false, cpfObrigatorio:false, cortesiaSomenteAdmin:true, casalEntradasSeparadas:true,
   portariaSom:true, portariaVibrar:true, buscaManual:true,
   comissaoAtiva:false, comissaoTipo:"percentual", comissaoValorPadrao:10,
@@ -456,7 +460,7 @@ function defaultConfig(){ return {
   rodapeCupom:"Chegue cedo. Ingresso pessoal e intransferível.",
   firebaseConfig:DEFAULT_FIREBASE_CONFIG_JSON, firebaseAtivo:true
 };}
-function freshState(){ return {config:defaultConfig(), users:[], events:[], batches:[], tickets:[], clients:[], checkins:[], audit:[], sessionUserId:null, updatedAt:0}; }
+function freshState(){ return {config:defaultConfig(), users:[], events:[], batches:[], tickets:[], clients:[], checkins:[], audit:[], sessionUserId:null, sessionAt:0, syncedFirestore:false, updatedAt:0}; }
 var state;
 try{ state = JSON.parse(localStorage.getItem(LS_KEY)) || freshState(); }catch(e){ state = freshState(); }
 if(!state.config) state = freshState();
@@ -468,6 +472,8 @@ state.config.cortesiaSomenteAdmin = true;
 state.config.comissaoCortesia = false;
 migrateDesign();
 migrateFirebaseDefault();
+migrateLocalPasswords();
+if(state.sessionUserId&&!state.sessionAt) state.sessionAt=Date.now();
 
 var ui = {view:"painel", menuOpen:false, menuCollapsed:false, sellType:"masculino", sellEventId:"", sellBatchId:"",
   ticketSearch:"", ticketEvent:"", ticketStatus:"", portariaEventId:"", lastGenerated:[],
@@ -490,7 +496,128 @@ function save(sync){
 }
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
-function uid(p){ return (p||"id")+"_"+Date.now().toString(36)+Math.random().toString(36).slice(2,9); }
+/* Argumento seguro para onclick="fn(...)": JSON escapado para atributo. */
+function jsArg(v){ return esc(JSON.stringify(String(v==null?"":v))); }
+/* Foto/logo/cartaz: so imagem embutida re-codificada ou URL https.
+   http, javascript:, SVG e outros esquemas nao sao exibidos. */
+function safeImageUrl(v){
+  v=String(v||"").trim();
+  if(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) return v;
+  if(/^https:\/\/[^\s"'<>]+$/.test(v)) return v;
+  return "";
+}
+function safeHttpsUrl(v){
+  v=String(v||"").trim().replace(/#.*$/,"");
+  return /^https:\/\/[^\s"'<>]+$/.test(v)?v:"";
+}
+/* CSV anti-formula: celula que comeca com = + - @ (ou tab/CR) ganha
+   apostrofo na frente para a planilha nao executar como formula. */
+function csvCell(v){
+  var t=String(v==null?"":v);
+  if(/^\s*[=+\-@\t\r]/.test(t)) t="'"+t;
+  return '"'+t.replace(/"/g,'""')+'"';
+}
+function cpfValido(v){
+  var d=digits(v);
+  if(d.length!==11||/^(\d)\1{10}$/.test(d)) return false;
+  for(var n=9;n<=10;n++){
+    var soma=0;
+    for(var i=0;i<n;i++) soma+=Number(d[i])*(n+1-i);
+    var dig=(soma*10)%11; if(dig===10) dig=0;
+    if(dig!==Number(d[n])) return false;
+  }
+  return true;
+}
+function randomHex(bytes){
+  var a=new Uint8Array(bytes);
+  if(window.crypto&&crypto.getRandomValues) crypto.getRandomValues(a);
+  else for(var i=0;i<a.length;i++) a[i]=Math.floor(Math.random()*256);
+  return Array.prototype.map.call(a,function(b){return b.toString(16).padStart(2,"0");}).join("");
+}
+/* SHA-256 sincrono (para o hash da senha local; o login do banco
+   continua sendo o Firebase Authentication). */
+function sha256Hex(ascii){
+  function rr(v,a){ return (v>>>a)|(v<<(32-a)); }
+  var mathPow=Math.pow, maxWord=mathPow(2,32), result="";
+  var words=[], asciiBitLength=ascii.length*8;
+  var hash=sha256Hex.h=sha256Hex.h||[], k=sha256Hex.k=sha256Hex.k||[];
+  var primeCounter=k.length, isComposite={};
+  for(var candidate=2;primeCounter<64;candidate++){
+    if(!isComposite[candidate]){
+      for(var i=0;i<313;i+=candidate) isComposite[i]=candidate;
+      hash[primeCounter]=(mathPow(candidate,.5)*maxWord)|0;
+      k[primeCounter++]=(mathPow(candidate,1/3)*maxWord)|0;
+    }
+  }
+  ascii+="\x80";
+  while(ascii.length%64-56) ascii+="\x00";
+  for(var i=0;i<ascii.length;i++){
+    var j=ascii.charCodeAt(i); if(j>>8) return sha256Hex(unescape(encodeURIComponent(ascii)));
+    words[i>>2]|=j<<((3-i)%4)*8;
+  }
+  words[words.length]=(asciiBitLength/maxWord)|0;
+  words[words.length]=asciiBitLength;
+  for(var j=0;j<words.length;){
+    var w=words.slice(j,j+=16), oldHash=hash;
+    hash=hash.slice(0,8);
+    for(var i=0;i<64;i++){
+      var w15=w[i-15], w2=w[i-2];
+      var a=hash[0], e=hash[4];
+      var temp1=hash[7]
+        +(rr(e,6)^rr(e,11)^rr(e,25))
+        +((e&hash[5])^((~e)&hash[6]))
+        +k[i]
+        +(w[i]=(i<16)?w[i]:(w[i-16]
+          +(rr(w15,7)^rr(w15,18)^(w15>>>3))
+          +w[i-7]
+          +(rr(w2,17)^rr(w2,19)^(w2>>>10)))|0);
+      var temp2=(rr(a,2)^rr(a,13)^rr(a,22))
+        +((a&hash[1])^(a&hash[2])^(hash[1]&hash[2]));
+      hash=[(temp1+temp2)|0].concat(hash);
+      hash[4]=(hash[4]+temp1)|0;
+    }
+    for(var i=0;i<8;i++) hash[i]=(hash[i]+oldHash[i])|0;
+  }
+  for(var i=0;i<8;i++){
+    for(var j=3;j+1;j--){
+      var b=(hash[i]>>(j*8))&255;
+      result+=((b<16)?"0":"")+b.toString(16);
+    }
+  }
+  return result;
+}
+/* Senha LOCAL (modo sem banco / login offline deste aparelho) nunca fica
+   em texto puro: formato v1$iteracoes$sal$hash. Contas antigas com
+   senha em texto puro sao migradas sem invalidar o login. */
+function hashLocalPassword(senha){
+  var salt=randomHex(16), iter=10000, h=sha256Hex(salt+":"+senha);
+  for(var i=1;i<iter;i++) h=sha256Hex(h+":"+salt);
+  return "v1$"+iter+"$"+salt+"$"+h;
+}
+function setLocalPassword(u,senha){
+  if(!u||!senha) return;
+  u.senhaHash=hashLocalPassword(senha); delete u.senha;
+}
+function verifyLocalPassword(u,senha){
+  if(!u||!senha) return false;
+  if(u.senhaHash){
+    var p=String(u.senhaHash).split("$");
+    if(p.length!==4||p[0]!=="v1") return false;
+    var iter=Math.min(100000,Math.max(1,parseInt(p[1])||0)), h=sha256Hex(p[2]+":"+senha);
+    for(var i=1;i<iter;i++) h=sha256Hex(h+":"+p[2]);
+    return h===p[3];
+  }
+  if(u.senha&&u.senha===senha){ setLocalPassword(u,senha); save(false); return true; }
+  return false;
+}
+function migrateLocalPasswords(){
+  var mudou=false;
+  (state.users||[]).forEach(function(u){
+    if(u.senha){ setLocalPassword(u,u.senha); mudou=true; }
+  });
+  if(mudou){ try{ localStorage.setItem(LS_KEY,JSON.stringify(state)); }catch(e){} }
+}
+function uid(p){ return (p||"id")+"_"+Date.now().toString(36)+randomHex(6); }
 function money(v){ return (Number(v)||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"}); }
 function fmtDT(iso){ if(!iso) return "—"; var d=new Date(iso); if(isNaN(d)) return iso;
   return d.toLocaleDateString("pt-BR")+" às "+d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}); }
@@ -603,7 +730,8 @@ function upsertClientFromSale(nome,wa,email,cpf){
   }
   c=normalizeClient({id:uid("cli"),nome:nome,whatsapp:fmtWhats(wa),email:email||"",cpf:cpf,
     nascimento:"",cidade:"",observacoes:"",autorizaDivulgacao:true,
-    criadoEm:Date.now(),atualizadoEm:Date.now(),criadoPor:me()?me().nome:""});
+    criadoEm:Date.now(),atualizadoEm:Date.now(),criadoPor:me()?me().nome:"",
+    criadoPorId:me()?me().id:""});
   state.clients.push(c);
   return c;
 }
@@ -737,7 +865,7 @@ function commissionPainelHtml(){
     '<select aria-label="Evento da comissão no painel" onchange="ui.painelCommEventId=this.value;render()">'+
     '<option value="atual"'+(filtro==="atual"?" selected":"")+'>Evento(s) atual(is) — vendas abertas</option>'+
     '<option value="todos"'+(filtro==="todos"?" selected":"")+'>Todos os eventos (histórico)</option>'+
-    state.events.map(function(e){return '<option value="'+e.id+'"'+(filtro===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+
+    state.events.map(function(e){return '<option value="'+esc(e.id)+'"'+(filtro===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+
     '</select></div>'+
     '<div class="stats" style="margin:6px 0 0">'+
     stat(tot.pendente,todas?"A pagar (pendente)":"A receber (pendente)")+
@@ -772,7 +900,7 @@ function migrateFirebaseDefault(){
 function applyTheme(){
   document.body.classList.toggle("dark", state.config.tema==="escuro");
   document.body.classList.toggle("light", state.config.tema!=="escuro");
-  document.documentElement.style.setProperty("--accent", state.config.corPrincipal||"#f26a0a");
+  document.documentElement.style.setProperty("--accent", /^#[0-9A-Fa-f]{6}$/.test(state.config.corPrincipal||"")?state.config.corPrincipal:"#f26a0a");
 }
 function confirmModal(title, body, okLabel, onOk){
   window._confirmOk = onOk;
@@ -783,6 +911,9 @@ function confirmModal(title, body, okLabel, onOk){
 }
 function closeModal(){ $("modal-root").innerHTML=""; }
 function readImage(input, cb){ var f=input.files&&input.files[0]; if(!f){cb("");return;}
+  if(["image/jpeg","image/png","image/webp","image/gif"].indexOf(f.type)<0){
+    toast("Escolha uma imagem JPG, PNG ou WebP (SVG não é aceito).","err"); cb(""); return; }
+  if(f.size>8*1024*1024){ toast("Imagem muito grande: escolha uma de até 8 MB.","err"); cb(""); return; }
   var img=new Image(), url=URL.createObjectURL(f);
   img.onload=function(){ var max=900, r=Math.min(1,max/Math.max(img.width,img.height));
     var c=document.createElement("canvas"); c.width=Math.round(img.width*r); c.height=Math.round(img.height*r);
@@ -796,6 +927,7 @@ function readImage(input, cb){ var f=input.files&&input.files[0]; if(!f){cb("");
 /* ============ Login ============ */
 function render(){
   applyTheme(); stopScanner();
+  if(sessionExpired()){ doLogout(); toast("Sessão expirada por segurança. Entre de novo.","err"); return; }
   var pub = publicTicketFromHash();
   if(pub){ renderPublicTicket(pub); return; }
   if(!me()){ renderLogin(); return; }
@@ -807,7 +939,8 @@ function publicTicketFromHash(){
   return state.tickets.find(function(t){ return t.token===m[1]; }) || {notFound:true};
 }
 function brandMark(size){
-  if(state.config.logo) return '<img src="'+state.config.logo+'" alt="Logo" style="width:'+size+'px;height:'+size+'px;border-radius:50%;object-fit:cover">';
+  var logo=safeImageUrl(state.config.logo);
+  if(logo) return '<img src="'+esc(logo)+'" alt="Logo" style="width:'+size+'px;height:'+size+'px;border-radius:50%;object-fit:cover">';
   return '<div class="mark" style="width:'+size+'px;height:'+size+'px" aria-hidden="true">'+
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/><path d="M13 5v2M13 11v2M13 17v2"/></svg></div>';
 }
@@ -952,7 +1085,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.3</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -968,17 +1101,60 @@ function doLogin(){
   if(!email||!senha) return toast("Informe e-mail e senha para entrar.","err");
   if(bancoLigado()){ loginFirestore(email,senha); return; }
   var u=state.users.find(function(x){return x.email===email;});
-  if(!u || u.senha!==senha) return toast("E-mail ou senha incorretos.","err");
+  if(!u || !verifyLocalPassword(u,senha)) return toast("E-mail ou senha incorretos.","err");
   if(!u.ativo) return toast("Este usuário foi desativado. Fale com o administrador.","err");
-  state.sessionUserId=u.id; save(false);
+  state.sessionUserId=u.id; state.sessionAt=Date.now(); state.syncedFirestore=false; save(false);
   ui.view = u.perfil==="porteiro" ? "portaria" : "painel";
   render(); toast("Olá, "+u.nome+" ("+ROLE_LABEL[u.perfil]+")");
 }
-function doLogout(){ stopListeners(); state.sessionUserId=null; save(false);
+function doLogout(){
+  stopListeners();
+  /* Cache do Firestore: ao sair, apaga do aparelho os dados que ja
+     estao no banco (clientes, ingressos, configuracoes). No modo
+     local, ou com migracao pendente, NAO apaga dados de trabalho. */
+  var sincronizado=(state.syncedFirestore||fbProfileOk)&&!ui.migrationErrors;
+  state.sessionUserId=null; state.sessionAt=0;
   ui.firebaseStatus=null; fbListenerError=""; fbProfileOk=false; fbProfileUid="";
-  ui.sellDraft=null; ui.migrationErrors=null;
+  ui.sellDraft=null; ui.migrationErrors=null; ui.lastGenerated=[]; ui.lastPix=null;
+  ui.checkResult=null; ui.pendingCasal=null;
+  if(sincronizado){
+    var cfg=state.config;
+    state.users=[]; state.events=[]; state.batches=[]; state.tickets=[];
+    state.clients=[]; state.checkins=[]; state.audit=[];
+    state.config=Object.assign(defaultConfig(),{
+      nome:cfg.nome, logo:cfg.logo, tema:cfg.tema, corPrincipal:cfg.corPrincipal,
+      papelCupom:cfg.papelCupom, imprimirAutoBalcao:cfg.imprimirAutoBalcao,
+      viasCupom:cfg.viasCupom, rodapeCupom:cfg.rodapeCupom,
+      firebaseConfig:cfg.firebaseConfig, firebaseAtivo:cfg.firebaseAtivo});
+    state.syncedFirestore=false;
+  }
+  save(false);
+  fbAuthUser=null; ui.view="painel";
+  if(sincronizado&&window.firebase&&firebase.apps.length&&fbDb){
+    var recarregar=function(){ location.reload(); };
+    setTimeout(recarregar,1800);
+    try{
+      firebase.auth().signOut().catch(function(){})
+        .then(function(){ return fbDb.terminate(); })
+        .then(function(){ return firebase.firestore().clearPersistence(); })
+        .then(recarregar).catch(recarregar);
+    }catch(e){ recarregar(); }
+    render(); return;
+  }
   if(window.firebase&&firebase.apps.length){ try{firebase.auth().signOut();}catch(e){} }
-  fbAuthUser=null; ui.view="painel"; render(); }
+  render();
+}
+/* Sessao expira apos 12h sem uso (aparelho do balcao/portaria). */
+function sessionExpired(){
+  return !!(me()&&state.sessionAt&&Date.now()-state.sessionAt>12*60*60*1000);
+}
+["click","keydown","touchstart"].forEach(function(ev){
+  document.addEventListener(ev,function(){
+    if(me()&&Date.now()-(state.sessionAt||0)>5*60*1000){
+      state.sessionAt=Date.now(); save(false);
+    }
+  },{passive:true});
+});
 
 /* ============ Estrutura do sistema ============ */
 var ICONS = {
@@ -1016,7 +1192,7 @@ function go(view){ ui.view=view; ui.menuOpen=false; render(); window.scrollTo(0,
 function renderShell(){
   var u=me();
   var nav=NAV.filter(function(n){return n[3]();}).map(function(n){
-    return '<button class="nav-btn'+(ui.view===n[0]?" active":"")+'" title="'+n[1]+'" onclick="go(\''+n[0]+'\')"><span class="nav-ico">'+n[2]+'</span><span class="nav-label">'+n[1]+'</span></button>';
+    return '<button class="nav-btn'+(ui.view===n[0]?" active":"")+'" title="'+n[1]+'" onclick="go('+jsArg(n[0])+')"><span class="nav-ico">'+n[2]+'</span><span class="nav-label">'+n[1]+'</span></button>';
   }).join("");
   $("app").innerHTML =
   (ui.menuOpen?'<div class="scrim" onclick="ui.menuOpen=false;renderShell()"></div>':"")+
@@ -1143,7 +1319,7 @@ function pixCardHtml(p,comFechar){
     (p.qtd>1?" · "+p.qtd+" ingressos":"")+'<br>Chave Pix: <b>'+esc(p.chave)+'</b></div>'+
     '<div class="row" style="margin-top:14px">'+
     '<button class="btn primary small" data-pix="'+esc(p.codigo)+'" onclick="copyPixCode(this)">Copiar código Pix</button>'+
-    (p.whatsapp?'<a class="btn wa small" target="_blank" rel="noopener" href="'+pixWhatsLink(p)+'">Enviar Pix no WhatsApp</a>':"")+
+    (p.whatsapp?'<a class="btn wa small" target="_blank" rel="noopener noreferrer" href="'+esc(pixWhatsLink(p))+'">Enviar Pix no WhatsApp</a>':"")+
     '</div></div></div>'+
     '<textarea class="pix-code" rows="3" readonly aria-label="Código Pix copia e cola" onclick="this.select()">'+esc(p.codigo)+'</textarea>'+
     '<div class="small muted" style="margin-top:6px">Se o comprador estiver longe, envie o código copia e cola acima (ou pelo botão do WhatsApp).</div></div>';
@@ -1188,21 +1364,21 @@ function scrollAposVenda(){
    3) Fora da web pública (app do celular, arquivo local), o QR guarda
       só o token, que a portaria lê do mesmo jeito. */
 function publicBase(){
-  var manual=(state.config.urlPublica||"").trim();
-  if(manual) return manual.replace(/#.*$/,"");
+  var manual=safeHttpsUrl(state.config.urlPublica||"");
+  if(manual) return manual;
   try{
-    if(/^https?:$/.test(location.protocol)&&/\.github\.io$/i.test(location.hostname))
+    if(location.protocol==="https:"&&/\.github\.io$/i.test(location.hostname))
       return location.origin+location.pathname;
   }catch(e){}
   return "";
 }
 function qrContent(t){
   var base=publicBase();
-  return base ? base+"#ingresso="+t.token : "BILHETERIAVIP:"+t.token;
+  return base ? base+"#ingresso="+encodeURIComponent(t.token) : "BILHETERIAVIP:"+t.token;
 }
 function ticketLink(t){
   var base=publicBase();
-  return base ? base+"#ingresso="+t.token : "(link do ingresso: código "+t.codigo+")";
+  return base ? base+"#ingresso="+encodeURIComponent(t.token) : "(link do ingresso: código "+t.codigo+")";
 }
 
 /* ============ Painel ============ */
@@ -1293,7 +1469,7 @@ function viewEventos(){
       '<div class="field"><label>Início *</label><input id="ev-inicio" aria-label="Início do evento" type="datetime-local" value="'+esc(e.inicio||"")+'"></div>'+
       '<div class="field"><label>Fim</label><input id="ev-fim" aria-label="Fim do evento" type="datetime-local" value="'+esc(e.fim||"")+'"></div>'+
       '<div class="field"><label>Local / endereço</label><input id="ev-local" value="'+esc(e.local)+'" placeholder="Ex.: Espaço X, Av. Principal, 100"></div>'+
-      '<div class="field"><label>Cartaz / imagem do evento</label><input id="ev-imagem" aria-label="Cartaz do evento" type="file" accept="image/*"></div></div>'+
+      '<div class="field"><label>Cartaz / imagem do evento</label><input id="ev-imagem" aria-label="Cartaz do evento" type="file" accept="image/png,image/jpeg,image/webp"></div></div>'+
       '<div class="field"><label>Descrição</label><textarea id="ev-descricao" rows="2" placeholder="Atrações, regras da casa...">'+esc(e.descricao)+'</textarea></div>'+
       '<div class="field"><label>Observações (idade mínima, documento, etc.)</label><input id="ev-obs" value="'+esc(e.observacoes||"")+'" placeholder="Ex.: +18, levar documento com foto"></div>'+
       (can("editarPrecos")?'<h3 style="margin:18px 0 10px">Lotes, preços e quantidades</h3><div id="batch-rows">'+
@@ -1309,7 +1485,7 @@ function viewEventos(){
   }
   html+='<div class="event-grid">'+state.events.slice().sort(function(a,b){return (a.inicio||"")<(b.inicio||"")?-1:1;}).map(function(e){
     var bs=state.batches.filter(function(b){return b.eventoId===e.id;});
-    return '<article class="card event-card"><div class="poster">'+(e.imagem?'<img src="'+e.imagem+'" alt="Cartaz de '+esc(e.nome)+'">':esc(e.nome))+'</div>'+
+    return '<article class="card event-card"><div class="poster">'+(safeImageUrl(e.imagem)?'<img src="'+esc(safeImageUrl(e.imagem))+'" alt="Cartaz de '+esc(e.nome)+'">':esc(e.nome))+'</div>'+
     '<div class="body"><div class="row between"><b style="font-size:1.08rem">'+esc(e.nome)+'</b>'+
     '<span class="badge '+(e.status==="abertas"?"green":e.status==="cancelado"?"red":"")+'">'+STATUS_EVENTO[e.status]+'</span></div>'+
     '<div class="small muted" style="margin:6px 0">'+fmtDT(e.inicio)+(e.fim?" até "+fmtDT(e.fim):"")+'<br>'+esc(e.local||"Local a definir")+
@@ -1321,8 +1497,8 @@ function viewEventos(){
           return '<div class="row between"><span><b>Cortesia</b> — grátis <span class="badge gold">só administrador emite</span></span><span class="muted">'+(tot===0?"sem cortesia (quantidade 0)":emit+" emitida(s) · "+r+" restante(s)")+'</span></div>';
         return '<div class="row between"><span>'+TYPE_LABEL[tp]+' — '+money(b["preco_"+tp])+'</span><span class="'+(r===0?"":"muted")+'" style="'+(r===0?"color:var(--red);font-weight:650":"")+'">'+(r===0?"Esgotado":r+" restante(s)")+'</span></div>';
       }).join("")+'</div>'; }).join("")+
-    (can("cadastrarEventos")?'<div class="row" style="margin-top:12px"><button class="btn small" onclick="ui.editingEventId=\''+e.id+'\';render();window.scrollTo(0,0)">Editar</button>'+
-      '<button class="btn small danger" onclick="deleteEvent(\''+e.id+'\')">Excluir</button></div>':"")+
+    (can("cadastrarEventos")?'<div class="row" style="margin-top:12px"><button class="btn small" onclick="ui.editingEventId='+jsArg(e.id)+';render();window.scrollTo(0,0)">Editar</button>'+
+      '<button class="btn small danger" onclick="deleteEvent('+jsArg(e.id)+')">Excluir</button></div>':"")+
     '</div></article>';
   }).join("")+'</div>';
   return html;
@@ -1397,7 +1573,7 @@ function filteredClients(){
 function divulgBtnHtml(c,small){
   if(c.autorizaDivulgacao===false)
     return '<span class="badge red">Não recebe divulgação</span>';
-  return '<a class="btn wa'+(small?" small":"")+'" target="_blank" rel="noopener" href="'+waDivulgLink(c)+'" title="Abre o seu WhatsApp com a mensagem de divulgação pronta">WhatsApp divulgação</a>';
+  return '<a class="btn wa'+(small?" small":"")+'" target="_blank" rel="noopener noreferrer" href="'+esc(waDivulgLink(c))+'" title="Abre o seu WhatsApp com a mensagem de divulgação pronta">WhatsApp divulgação</a>';
 }
 function viewClientes(){
   if(!can("clientes"))
@@ -1441,7 +1617,7 @@ function viewClientes(){
     '<div class="field"><label>Evento futuro para a mensagem de divulgação</label>'+
     (evs.length
       ? '<select aria-label="Evento futuro da divulgação" onchange="ui.divulgEventId=this.value;render()">'+
-        evs.map(function(e){return '<option value="'+e.id+'"'+(evSel&&e.id===evSel.id?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join("")+'</select>'+
+        evs.map(function(e){return '<option value="'+esc(e.id)+'"'+(evSel&&e.id===evSel.id?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join("")+'</select>'+
         '<div class="small muted">O botão <b>WhatsApp divulgação</b> abre o <b>seu WhatsApp</b> (sem API) com a mensagem pronta deste evento. O texto do modelo fica em Configurações → Mensagens. Quem marcou “não receber” fica sinalizado e fora da divulgação.</div>'
       : '<div class="small muted">Nenhum evento futuro cadastrado ainda. Cadastre em <b>Eventos</b> para preencher a mensagem de divulgação automaticamente.</div>')+
     '</div><div id="clientes-lista">'+clientsListHtml(lista)+'</div></div>';
@@ -1462,10 +1638,10 @@ function clientsListHtml(lista){
       (c.cidade?'<br>Cidade: '+esc(c.cidade):"")+
       '<br>'+st.qtd+' ingresso(s) já comprado(s)'+(st.totalGasto?' · '+money(st.totalGasto)+' no total':"")+
       (st.ultimaCompra?'<br>Última compra: '+fmtDT(new Date(st.ultimaCompra).toISOString()):"")+'</div>'+
-      '<div class="row"><button class="btn small primary" onclick="openClient(\''+c.id+'\')">Abrir / histórico</button>'+
+      '<div class="row"><button class="btn small primary" onclick="openClient('+jsArg(c.id)+')">Abrir / histórico</button>'+
       divulgBtnHtml(c,true)+
-      '<button class="btn small" onclick="editClient(\''+c.id+'\')">Editar</button>'+
-      (isAdmin()?'<button class="btn small danger" onclick="deleteClient(\''+c.id+'\')">Excluir</button>':"")+
+      '<button class="btn small" onclick="editClient('+jsArg(c.id)+')">Editar</button>'+
+      (isAdmin()?'<button class="btn small danger" onclick="deleteClient('+jsArg(c.id)+')">Excluir</button>':"")+
       '</div></article>';
   }).join("")+'</div>';
 }
@@ -1481,7 +1657,7 @@ function saveClient(){
   if(normWhats(wa).length<10||normWhats(wa).length>11)
     return toast("Informe o WhatsApp do cliente com DDD (ex.: (98) 99999-9999).","err");
   if(email&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("E-mail do cliente inválido.","err");
-  if(cpf&&digits(cpf).length!==11) return toast("CPF inválido: confira os 11 números ou deixe em branco.","err");
+  if(cpf&&!cpfValido(cpf)) return toast("CPF inválido: confira os números (dígito verificador) ou deixe em branco.","err");
   var editing=ui.editingClientId?clientById(ui.editingClientId):null;
   var dup=findClientByWhats(wa,editing?editing.id:null);
   if(dup){
@@ -1491,7 +1667,7 @@ function saveClient(){
       function(){ ui.editingClientId=""; openClient(dup.id); });
     return;
   }
-  var c=editing||normalizeClient({id:uid("cli"),criadoEm:Date.now(),criadoPor:me().nome});
+  var c=editing||normalizeClient({id:uid("cli"),criadoEm:Date.now(),criadoPor:me().nome,criadoPorId:me().id});
   c.nome=nome; c.whatsapp=fmtWhats(wa); c.email=email; c.cpf=digits(cpf);
   c.nascimento=$("cli-nasc").value; c.cidade=$("cli-cidade").value.trim();
   c.observacoes=$("cli-obs").value.trim();
@@ -1549,15 +1725,15 @@ function openClient(id){
     '<div class="stat"><div class="num" style="font-size:21px;line-height:1.35">'+(st.ultimaCompra?new Date(st.ultimaCompra).toLocaleDateString("pt-BR"):"—")+'</div><div class="lbl">Última compra</div></div></div>'+
     '<h3 style="font-size:1.05rem;margin:14px 0 4px">Histórico de ingressos</h3>'+hist+
     '<div class="row" style="margin-top:18px">'+divulgBtnHtml(c,false)+
-    '<button class="btn" onclick="editClient(\''+c.id+'\')">Editar</button>'+
-    (isAdmin()?'<button class="btn danger" onclick="deleteClient(\''+c.id+'\')">Excluir</button>':"")+
+    '<button class="btn" onclick="editClient('+jsArg(c.id)+')">Editar</button>'+
+    (isAdmin()?'<button class="btn danger" onclick="deleteClient('+jsArg(c.id)+')">Excluir</button>':"")+
     '<button class="btn ghost" onclick="closeModal()">Fechar</button></div>'+
     '</div></div>';
 }
 function exportClientsCsv(){
   var lista=filteredClients();
   if(!lista.length) return toast("Nenhum cliente para exportar com essa busca/filtro.","err");
-  function cell(v){ return '"'+String(v==null?"":v).replace(/"/g,'""')+'"'; }
+  function cell(v){ return csvCell(v); }
   var linhas=[["Nome","WhatsApp","E-mail","CPF","Data de nascimento","Cidade","Observações",
     "Autoriza divulgação","Ingressos comprados","Total gasto (R$)","Última compra"].map(cell).join(";")];
   lista.forEach(function(c){
@@ -1588,9 +1764,10 @@ function viewVender(){
   var batch=batchById(ui.sellBatchId);
   var cfg=state.config, u=me();
   var draft=ui.sellDraft||{};
-  var draftQtd=Math.max(1,parseInt(draft.qtd)||1);
-  var draftValor=(draft.eventId===ui.sellEventId&&draft.batchId===ui.sellBatchId&&draft.type===ui.sellType&&draft.valorTotal!=null)
-    ? draft.valorTotal : null;
+  var draftQtd=Math.min(20,Math.max(1,parseInt(draft.qtd)||1));
+  /* Valor sempre do preco do lote: rascunho antigo com valor editado
+     nao vale mais (o banco tambem confere o preco na venda). */
+  var draftValor=batch?round2((Number(batch["preco_"+ui.sellType])||0)*draftQtd):0;
   /* Cortesia: opcao visivel SOMENTE para o administrador. */
   if(ui.sellType==="cortesia"&&!isAdmin()) ui.sellType="masculino";
   var ehCortesia = ui.sellType==="cortesia"&&isAdmin();
@@ -1598,9 +1775,9 @@ function viewVender(){
   var html='<div class="card section"><h3>'+(ehCortesia?"Emitir ingresso cortesia":"Gerar ingresso")+'</h3>'+
     '<p class="small muted" style="margin-bottom:14px">Somente vendedores autorizados geram ingressos'+(isAdmin()?' e <b>só você, administrador, emite cortesia</b>':"")+'. O envio sai pelo <b>seu WhatsApp</b> ('+esc(u.whatsapp||"cadastre seu WhatsApp em Usuários")+") — sem API, você só toca em enviar.</p>"+
     '<div class="grid2"><div class="field"><label>Evento</label><select id="sell-event" aria-label="Evento da venda" onchange="ui.sellEventId=this.value;ui.sellBatchId=\'\';render()">'+
-      evs.map(function(e){return '<option value="'+e.id+'"'+(e.id===ui.sellEventId?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join("")+'</select></div>'+
+      evs.map(function(e){return '<option value="'+esc(e.id)+'"'+(e.id===ui.sellEventId?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join("")+'</select></div>'+
     '<div class="field"><label>Lote</label><select id="sell-batch" aria-label="Lote da venda" onchange="ui.sellBatchId=this.value;render()">'+
-      (batches.length?batches.map(function(b){return '<option value="'+b.id+'"'+(b.id===ui.sellBatchId?" selected":"")+'>'+esc(b.nome)+"</option>";}).join(""):'<option value="">Nenhum lote ativo</option>')+'</select></div></div>';
+      (batches.length?batches.map(function(b){return '<option value="'+esc(b.id)+'"'+(b.id===ui.sellBatchId?" selected":"")+'>'+esc(b.nome)+"</option>";}).join(""):'<option value="">Nenhum lote ativo</option>')+'</select></div></div>';
   if(batch){
     html+='<label>Tipo de ingresso</label><div class="type-pick" style="margin-bottom:14px">'+
       tiposVenda.map(function(tp){
@@ -1609,7 +1786,7 @@ function viewVender(){
         var resto = tp==="cortesia"
           ? (tot===0?"Sem cortesia neste lote (quantidade 0 em Eventos)":r===0?"Cortesias esgotadas":emittedCount(batch,tp)+" emitida(s) · "+r+" restante(s)")
           : (r===0?"Esgotado":r+" restante(s)");
-        return '<button type="button" class="type-opt'+(ui.sellType===tp?" sel":"")+'" '+(r===0?"disabled":"")+' onclick="ui.sellType=\''+tp+'\';render()">'+
+        return '<button type="button" class="type-opt'+(ui.sellType===tp?" sel":"")+'" '+(r===0?"disabled":"")+' onclick="ui.sellType='+jsArg(tp)+';render()">'+
           '<b>'+TYPE_LABEL[tp]+(tp==="casal"?" (2 pessoas)":tp==="cortesia"?" (só administrador)":"")+'</b>'+
           '<span style="color:var(--accent-text);font-weight:700">'+preco+'</span><br>'+
           '<span class="small muted">'+resto+'</span></button>';
@@ -1627,8 +1804,8 @@ function viewVender(){
     '<div class="field"><label>Forma de pagamento</label><select id="sell-pag" aria-label="Forma de pagamento" onchange="updateSellTotal()"'+(ehCortesia?" disabled":"")+'>'+
       (ehCortesia?'<option value="cortesia" selected>Cortesia (grátis)</option>'
         :["pix","dinheiro","cartao"].map(function(p){return '<option value="'+p+'"'+(draft.pag===p?" selected":"")+'>'+PAY_LABEL[p]+"</option>";}).join(""))+'</select></div></div>'+
-    '<div class="field"><label>'+(ehCortesia?"Valor (cortesia é grátis)":"Valor total recebido (R$)")+'</label><input id="sell-valor" aria-label="Valor total recebido" type="number" min="0" step="0.01" value="'+(ehCortesia?0:(draftValor!=null?draftValor:(batch?(Number(batch["preco_"+ui.sellType])||0)*draftQtd:0)))+'"'+(ehCortesia?" disabled":"")+' oninput="updateSellCommissionPreview()"></div>'+
-    '<div id="sell-comissao">'+commissionPreviewHtml(draftQtd,ehCortesia?"cortesia":(draft.pag||"pix"),ehCortesia?0:(draftValor!=null?draftValor:(batch?(Number(batch["preco_"+ui.sellType])||0)*draftQtd:0)))+'</div>'+
+    '<div class="field"><label>'+(ehCortesia?"Valor (cortesia é grátis)":"Valor total (preço do lote × quantidade)")+'</label><input id="sell-valor" aria-label="Valor total da venda" type="number" min="0" step="0.01" value="'+(ehCortesia?0:draftValor)+'" readonly><div class="small muted">O valor vem do preço do lote e não é editável na venda. Para mudar o preço, edite o lote em Eventos (com permissão).</div></div>'+
+    '<div id="sell-comissao">'+commissionPreviewHtml(draftQtd,ehCortesia?"cortesia":(draft.pag||"pix"),ehCortesia?0:draftValor)+'</div>'+
     '<button class="btn primary" style="width:100%" onclick="doSell()">'+(ehCortesia?"Emitir cortesia com QR Code":"Gerar ingresso(s) com QR Code")+'</button></div>';
   if(ui.lastGenerated.length){
     var qtdGerados=ui.lastGenerated.length;
@@ -1654,7 +1831,7 @@ function sellSuggest(){
   if(!achados.length){ box.innerHTML=""; return; }
   box.innerHTML='<div class="card" style="padding:10px;margin-bottom:14px"><div class="small muted" style="margin-bottom:6px"><b>Clientes cadastrados</b> — toque para preencher:</div>'+
     achados.map(function(c){
-      return '<button type="button" class="btn" style="width:100%;justify-content:flex-start;margin-bottom:6px;text-align:left" onclick="pickSellClient(\''+c.id+'\')">'+
+      return '<button type="button" class="btn" style="width:100%;justify-content:flex-start;margin-bottom:6px;text-align:left" onclick="pickSellClient('+jsArg(c.id)+')">'+
         '<span><b>'+esc(c.nome)+'</b> <span class="muted small">'+esc(fmtWhats(c.whatsapp))+(c.email?" · "+esc(c.email):"")+(c.cidade?" · "+esc(c.cidade):"")+'</span></span></button>';
     }).join("")+'</div>';
 }
@@ -1668,7 +1845,8 @@ function pickSellClient(id){
 }
 function updateSellTotal(){
   var batch=batchById(ui.sellBatchId); if(!batch) return;
-  var qtd=Math.max(1,parseInt($("sell-qtd").value)||1);
+  var qtd=Math.min(20,Math.max(1,parseInt($("sell-qtd").value)||1));
+  $("sell-qtd").value=qtd;
   $("sell-valor").value = (ui.sellType==="cortesia"||$("sell-pag").value==="cortesia") ? 0 : ((Number(batch["preco_"+ui.sellType])||0)*qtd).toFixed(2);
   updateSellCommissionPreview();
 }
@@ -1695,25 +1873,37 @@ function updateSellCommissionPreview(){
   el.innerHTML=commissionPreviewHtml(Math.max(1,parseInt($("sell-qtd").value)||1),
     $("sell-pag").value,parseFloat($("sell-valor").value)||0);
 }
-function genToken(){ var a=new Uint8Array(18);
-  if(window.crypto&&crypto.getRandomValues) crypto.getRandomValues(a);
-  else for(var i=0;i<a.length;i++) a[i]=Math.floor(Math.random()*256);
-  return Array.prototype.map.call(a,function(b){return b.toString(16).padStart(2,"0");}).join(""); }
-function genCode(){ var c; do{ c="BV-"+Math.random().toString(36).slice(2,8).toUpperCase(); }
-  while(state.tickets.some(function(t){return t.codigo===c;})); return c; }
+function genToken(){
+  if(!(window.crypto&&crypto.getRandomValues))
+    throw new Error("Este aparelho/navegador não tem gerador seguro de códigos. Atualize o navegador e tente de novo.");
+  return randomHex(18);
+}
+function genCode(){
+  if(!(window.crypto&&crypto.getRandomValues))
+    throw new Error("Este aparelho/navegador não tem gerador seguro de códigos. Atualize o navegador e tente de novo.");
+  var alfabeto="ABCDEFGHJKLMNPQRSTUVWXYZ23456789", c;
+  do{
+    var a=new Uint8Array(8); crypto.getRandomValues(a);
+    c="BV-"+Array.prototype.map.call(a,function(b){return alfabeto[b%alfabeto.length];}).join("");
+  }while(state.tickets.some(function(t){return t.codigo===c;}));
+  return c;
+}
 function doSell(){
   var batch=batchById(ui.sellBatchId), ev=eventById(ui.sellEventId), cfg=state.config;
   if(!ev||!batch) return toast("Escolha evento e lote ativo.","err");
   var nome=$("sell-nome").value.trim(), wa=$("sell-wa").value.trim(),
       email=$("sell-email").value.trim(), cpf=digits($("sell-cpf").value),
-      qtd=Math.max(1,parseInt($("sell-qtd").value)||1), pag=$("sell-pag").value,
-      valorTotal=parseFloat($("sell-valor").value)||0;
+      qtd=parseInt($("sell-qtd").value)||0, pag=$("sell-pag").value,
+      valorTotal=0;
+  if(qtd<1||qtd>20) return toast("Quantidade por venda: de 1 a 20 ingressos.","err");
+  /* Preco sempre o do lote (o banco confere de novo na transacao). */
+  valorTotal=ui.sellType==="cortesia"?0:round2((Number(batch["preco_"+ui.sellType])||0)*qtd);
   if(!nome) return toast("Informe o nome do comprador.","err");
   if(digits(wa).length<10) return toast("Informe o WhatsApp do comprador com DDD.","err");
   if(cfg.emailObrigatorio && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("O e-mail do comprador é obrigatório (regra das Configurações).","err");
   if(email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("E-mail do comprador inválido.","err");
-  if(cfg.cpfObrigatorio && cpf.length!==11) return toast("O CPF do comprador é obrigatório (regra das Configurações).","err");
-  if(cpf && cpf.length!==11) return toast("CPF incompleto: confira os 11 números ou deixe em branco. É pelo CPF que a portaria encontra o ingresso sem o QR Code.","err");
+  if(cfg.cpfObrigatorio && !cpfValido(cpf)) return toast("O CPF do comprador é obrigatório e precisa ser válido (regra das Configurações).","err");
+  if(cpf && !cpfValido(cpf)) return toast("CPF inválido: confira os números (dígito verificador) ou deixe em branco. É pelo CPF que a portaria encontra o ingresso sem o QR Code.","err");
   /* Regra dura: cortesia (tipo ou pagamento) so o administrador emite. */
   if((ui.sellType==="cortesia"||pag==="cortesia")&&!isAdmin())
     return toast("Ingresso cortesia só pode ser emitido pelo administrador. Vendedor e porteiro não emitem cortesia.","err");
@@ -1737,7 +1927,7 @@ function doSell(){
       tipo:ui.sellType, comprador:nome, whatsapp:wa, email:email, cpf:cpf, clienteId:cliente.id,
       valor:valorUnit, pagamento:pag,
       vendedorId:me().id, vendedorNome:me().nome, entradas:0, cancelado:false,
-      checkins:[], criadoEm:Date.now()};
+      status:"ativo", checkins:[], criadoEm:Date.now()};
     Object.assign(t,calcComissao(me(),valorUnit,pag,ui.sellType));
     state.tickets.push(t); ids.push(t.id);
   }
@@ -1776,15 +1966,15 @@ function mailLink(t){
 function sendButtonsHtml(t){
   if(t.cancelado) return '<span class="badge red">Ingresso cancelado — não enviar</span>';
   var html='<div class="row no-print">';
-  if(canPrintTickets()) html+='<button class="btn primary small" onclick="printTicket(\''+t.id+'\')">Imprimir cupom '+papelCupomAtual()+'mm</button>';
-  if(can("reenviar")||can("vender")) html+='<a class="btn wa small" target="_blank" rel="noopener" href="'+waLink(t)+'">Enviar pelo meu WhatsApp</a>';
+  if(canPrintTickets()) html+='<button class="btn primary small" onclick="printTicket('+jsArg(t.id)+')">Imprimir cupom '+papelCupomAtual()+'mm</button>';
+  if(can("reenviar")||can("vender")) html+='<a class="btn wa small" target="_blank" rel="noopener noreferrer" href="'+esc(waLink(t))+'">Enviar pelo meu WhatsApp</a>';
   if(t.email && (can("reenviar")||can("vender"))){
     if(state.config.emailProvedor==="emailjs" && state.config.emailServicoId)
-      html+='<button class="btn small" onclick="sendEmailJs(\''+t.id+'\')">Enviar e-mail automático</button>';
-    html+='<a class="btn small" href="'+mailLink(t)+'">Enviar por e-mail</a>';
+      html+='<button class="btn small" onclick="sendEmailJs('+jsArg(t.id)+')">Enviar e-mail automático</button>';
+    html+='<a class="btn small" href="'+esc(mailLink(t))+'">Enviar por e-mail</a>';
   }
-  if(t.pagamento==="pix") html+='<button class="btn small" onclick="showPixTicket(\''+t.id+'\')">QR Code Pix</button>';
-  html+='<button class="btn small ghost" onclick="showTicket(\''+t.id+'\')">Ver ingresso virtual</button></div>';
+  if(t.pagamento==="pix") html+='<button class="btn small" onclick="showPixTicket('+jsArg(t.id)+')">QR Code Pix</button>';
+  html+='<button class="btn small ghost" onclick="showTicket('+jsArg(t.id)+')">Ver ingresso virtual</button></div>';
   return html;
 }
 function sendEmailJs(ticketId){
@@ -1821,7 +2011,7 @@ function ticketCardHtml(t,withActions){
       return fmtTime(c.quando)+" ("+esc(c.porteiro)+")";}).join(" · ")+'</div>':"")+commHtml+
     (t.cancelado&&t.motivoCancelamento?'<div class="small muted" style="margin-top:8px">Cancelado'+(t.canceladoPor?' por '+esc(t.canceladoPor):"")+' — motivo: '+esc(t.motivoCancelamento)+'</div>':"")+
     (withActions?'<div style="margin-top:14px">'+sendButtonsHtml(t)+
-      (!t.cancelado&&canCancelTicket(t)?'<div class="row no-print" style="margin-top:10px"><button class="btn small danger" onclick="cancelTicket(\''+t.id+'\')">Cancelar ingresso</button></div>':"")+
+      (!t.cancelado&&canCancelTicket(t)?'<div class="row no-print" style="margin-top:10px"><button class="btn small danger" onclick="cancelTicket('+jsArg(t.id)+')">Cancelar ingresso</button></div>':"")+
       '</div>':"")+
     '</div></div></div></div>';
 }
@@ -1958,7 +2148,7 @@ function viewIngressos(){
   var html='<div class="card section"><div class="grid3">'+
     '<div class="field"><label>Buscar (nome, código, WhatsApp)</label><input id="tk-search" value="'+esc(ui.ticketSearch)+'" placeholder="Digite para buscar" oninput="ui.ticketSearch=this.value;refreshTicketList()"></div>'+
     '<div class="field"><label>Evento</label><select onchange="ui.ticketEvent=this.value;render()"><option value="">Todos os eventos</option>'+
-      state.events.map(function(e){return '<option value="'+e.id+'"'+(ui.ticketEvent===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+'</select></div>'+
+      state.events.map(function(e){return '<option value="'+esc(e.id)+'"'+(ui.ticketEvent===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+'</select></div>'+
     '<div class="field"><label>Status</label><select onchange="ui.ticketStatus=this.value;render()"><option value="">Todos</option>'+
       ["ativo","parcial","utilizado","cancelado"].map(function(s){return '<option value="'+s+'"'+(ui.ticketStatus===s?" selected":"")+'>'+s+'</option>';}).join("")+'</select></div></div>'+
     '<div id="ticket-list">'+ticketListHtml(list)+'</div></div>';
@@ -1984,12 +2174,12 @@ function ticketListHtml(list){
       ?'<div class="small muted">comissão '+money(t.comissaoValor)+(t.cancelado?" (estornada)":t.comissaoPaga?" (paga)":" (pendente)")+'</div>':"")+'</td>'+
     '<td>'+esc(t.vendedorNome)+'</td><td>'+statusBadge(t)+'</td>'+
     '<td><div class="row">'+
-      '<button class="btn small" onclick="showTicket(\''+t.id+'\')">Ver</button>'+
-      (canPrintTickets()&&!t.cancelado?'<button class="btn small primary" onclick="printTicket(\''+t.id+'\')">Reimprimir cupom</button>':"")+
-      (can("reenviar")&&!t.cancelado?'<a class="btn small wa" target="_blank" rel="noopener" href="'+waLink(t)+'">WhatsApp</a>':"")+
-      (can("reenviar")&&t.email&&!t.cancelado?'<a class="btn small" href="'+mailLink(t)+'">E-mail</a>':"")+
-      (can("reemitir")&&!t.cancelado&&t.entradas===0&&(!isCortesia(t)||isAdmin())?'<button class="btn small" onclick="reissueTicket(\''+t.id+'\')">Reemitir</button>':"")+
-      (!t.cancelado&&canCancelTicket(t)?'<button class="btn small danger" onclick="cancelTicket(\''+t.id+'\')">Cancelar ingresso</button>':"")+
+      '<button class="btn small" onclick="showTicket('+jsArg(t.id)+')">Ver</button>'+
+      (canPrintTickets()&&!t.cancelado?'<button class="btn small primary" onclick="printTicket('+jsArg(t.id)+')">Reimprimir cupom</button>':"")+
+      (can("reenviar")&&!t.cancelado?'<a class="btn small wa" target="_blank" rel="noopener noreferrer" href="'+esc(waLink(t))+'">WhatsApp</a>':"")+
+      (can("reenviar")&&t.email&&!t.cancelado?'<a class="btn small" href="'+esc(mailLink(t))+'">E-mail</a>':"")+
+      (can("reemitir")&&!t.cancelado&&t.entradas===0&&(!isCortesia(t)||isAdmin())?'<button class="btn small" onclick="reissueTicket('+jsArg(t.id)+')">Reemitir</button>':"")+
+      (!t.cancelado&&canCancelTicket(t)?'<button class="btn small danger" onclick="cancelTicket('+jsArg(t.id)+')">Cancelar ingresso</button>':"")+
     '</div></td></tr>'; }).join("")+'</table></div>';
 }
 function cancelTicket(id){
@@ -2060,7 +2250,7 @@ function viewPortaria(){
   var ev=eventById(ui.portariaEventId);
   var html='<div class="card section"><div class="field"><label>Evento na portaria</label>'+
     '<select onchange="ui.portariaEventId=this.value;ui.checkResult=null;ui.pendingCasal=null;render()">'+
-    (evs.length?evs.map(function(e){return '<option value="'+e.id+'"'+(e.id===ui.portariaEventId?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join(""):'<option value="">Nenhum evento cadastrado</option>')+
+    (evs.length?evs.map(function(e){return '<option value="'+esc(e.id)+'"'+(e.id===ui.portariaEventId?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join(""):'<option value="">Nenhum evento cadastrado</option>')+
     '</select></div>';
   if(ev && can("verContador")){
     html+='<div class="stats" style="margin:6px 0 4px">'+ALL_TYPES.map(function(tp){
@@ -2082,7 +2272,7 @@ function viewPortaria(){
       '<input id="port-cpf" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" oninput="maskCpfInput(this);portSearchCpf(this.value)">'+
       '<div class="small muted">Digite o CPF completo ou só os últimos 4 números. É para quem chegou sem o QR Code.</div></div>'+
       '<div class="field"><label>Digitar código do ingresso</label>'+
-      '<div class="row" style="flex-wrap:nowrap"><input id="manual-code" placeholder="Ex.: BV-ABC123" style="text-transform:uppercase" onkeydown="if(event.key===\'Enter\')manualCheckin()">'+
+      '<div class="row" style="flex-wrap:nowrap"><input id="manual-code" placeholder="Ex.: BV-ABCD2345" style="text-transform:uppercase" onkeydown="if(event.key===\'Enter\')manualCheckin()">'+
       '<button class="btn primary" onclick="manualCheckin()">Validar</button></div></div>'+
       '<div class="field"><label>Buscar por nome ou WhatsApp</label><input id="port-search" placeholder="Digite o nome do comprador" oninput="portSearch(this.value)"></div></div>'+
       '<div id="port-results"></div>';
@@ -2155,7 +2345,7 @@ function portTicketRow(t){
     (outro?'<div style="margin-top:4px"><span class="badge yellow">Outro evento: '+esc(e?e.nome:"")+'</span></div>':"")+'</td>'+
     '<td>'+esc(tipo)+'<div class="small muted">'+esc(b?b.nome:"")+'</div></td>'+
     '<td>'+statusBadge(t)+'</td>'+
-    '<td>'+(can("checkin")?'<button class="btn small primary" onclick="processCheckin(\''+t.codigo+'\')">Confirmar entrada</button>':"")+'</td></tr>';
+    '<td>'+(can("checkin")?'<button class="btn small primary" onclick="processCheckin('+jsArg(t.codigo)+')">Confirmar entrada</button>':"")+'</td></tr>';
 }
 function portResultsHtml(list){
   /* Ingressos do evento selecionado primeiro; os de outro evento vao
@@ -2240,8 +2430,9 @@ function doCheckin(t,qtd){
   t.entradas=Math.min(t.tipo==="casal"?2:1, t.entradas+qtd);
   t.checkins=t.checkins||[];
   t.checkins.push({quando:Date.now(), porteiro:u.nome, qtd:qtd});
+  t.status=ticketStatus(t); t.ultimoCheckinEm=Date.now();
   state.checkins.unshift({id:uid("chk"),ticketId:t.id,eventoId:t.eventoId,codigo:t.codigo,
-    comprador:t.comprador,tipo:t.tipo,porteiro:u.nome,quando:Date.now(),
+    comprador:t.comprador,tipo:t.tipo,porteiro:u.nome,porteiroId:u.id,quando:Date.now(),
     resultado:ticketStatus(t)==="parcial"?"Liberado (parcial)":"Liberado"});
   audit("Check-in na portaria", t.codigo+" — "+t.comprador+" ("+TYPE_LABEL[t.tipo]+", "+qtd+" pessoa(s))");
   var parcial=ticketStatus(t)==="parcial";
@@ -2267,9 +2458,9 @@ function viewUsuarios(){
     '<div class="grid2"><div class="field"><label>Nome *</label><input id="us-nome" value="'+esc(u.nome)+'" placeholder="Nome do operador"></div>'+
     '<div class="field"><label>E-mail (login) *</label><input id="us-email" type="email" value="'+esc(u.email)+'" placeholder="operador@email.com"></div>'+
     '<div class="field"><label>WhatsApp do operador</label><input id="us-wa" inputmode="tel" value="'+esc(u.whatsapp||"")+'" placeholder="98 99999-9999"><div class="small muted">Vendedor envia o ingresso pelo próprio número/aparelho.</div></div>'+
-    '<div class="field"><label>'+(editing?"Nova senha (deixe vazio para manter)":"Senha *")+'</label><input id="us-senha" type="text" placeholder="Senha de acesso"></div>'+
+    '<div class="field"><label>'+(editing?"Nova senha (deixe vazio para manter)":"Senha *")+'</label><input id="us-senha" type="password" autocomplete="new-password" placeholder="Senha de acesso"></div>'+
     '<div class="field"><label>Perfil</label><select id="us-perfil" aria-label="Perfil do operador" onchange="applyRoleDefaults()">'+
-      Object.keys(ROLE_LABEL).map(function(r){return '<option value="'+r+'"'+(u.perfil===r?" selected":"")+'>'+ROLE_LABEL[r]+'</option>';}).join("")+'</select></div>'+
+      Object.keys(ROLE_LABEL).map(function(r){return '<option value="'+r+'"'+(u.perfil===r?" selected":"")+((r==="administrador"&&!isAdmin())?" disabled":"")+'>'+ROLE_LABEL[r]+'</option>';}).join("")+'</select></div>'+
     '<div class="field"><label>Situação</label><select id="us-ativo" aria-label="Situação do operador"><option value="1"'+(u.ativo?" selected":"")+'>Ativo</option><option value="0"'+(!u.ativo?" selected":"")+'>Desativado (sem acesso)</option></select></div></div>'+
     '<div class="grid2"><div class="field"><label>Comissão deste vendedor</label><select id="us-comissao-modo" aria-label="Comissão deste vendedor">'+
       '<option value="padrao"'+((u.comissaoModo||"padrao")==="padrao"?" selected":"")+'>Usar o padrão do sistema (Configurações → Comissão)</option>'+
@@ -2293,8 +2484,8 @@ function viewUsuarios(){
       '<td>'+esc(x.email)+'</td><td><span class="badge gold">'+ROLE_LABEL[x.perfil]+'</span><div class="small muted" style="margin-top:4px">'+esc(userComissaoLabel(x))+'</div></td>'+
       '<td>'+n+' de '+PERMS.length+(padrao?' <span class="small muted">(padrão)</span>':' <span class="badge yellow">personalizadas</span>')+'</td>'+
       '<td>'+(x.ativo?'<span class="badge green">Ativo</span>':'<span class="badge red">Desativado</span>')+'</td>'+
-      '<td><div class="row" style="flex-wrap:nowrap"><button class="btn small" onclick="ui.editingUserId=\''+x.id+'\';render();window.scrollTo(0,0)">Editar</button>'+
-      (x.id!==me().id?'<button class="btn small '+(x.ativo?"danger":"")+'" onclick="toggleUserActive(\''+x.id+'\')">'+(x.ativo?"Desativar":"Reativar")+'</button>':"")+
+      '<td><div class="row" style="flex-wrap:nowrap"><button class="btn small" onclick="ui.editingUserId='+jsArg(x.id)+';render();window.scrollTo(0,0)">Editar</button>'+
+      (x.id!==me().id?'<button class="btn small '+(x.ativo?"danger":"")+'" onclick="toggleUserActive('+jsArg(x.id)+')">'+(x.ativo?"Desativar":"Reativar")+'</button>':"")+
       '</div></td></tr>';
     }).join("")+'</table></div>'+
     '<p class="small muted" style="margin-top:10px">Padrões: <b>Administrador</b> = tudo (inclui emitir cortesia, cancelar qualquer ingresso vendido — de qualquer vendedor —, ver comissões de todos e marcar comissão como paga) · <b>Vendedor</b> = vender, reenviar, ver próprias vendas, eventos e <b>Clientes</b> (ver/cadastrar/editar; vê só a própria comissão) · <b>Porteiro</b> = check-in com câmera, buscar ingresso, contador de entradas e eventos (sem Clientes e sem comissão). Excluir cliente é só do administrador, mesmo com a permissão Clientes ligada. O menu e as ações de cada operador respeitam as permissões marcadas.</p></div>';
@@ -2328,11 +2519,33 @@ function saveUser(){
   var perms={}; PERMS.forEach(function(p){perms[p[0]]=false;});
   document.querySelectorAll(".perm-check:checked").forEach(function(c){perms[c.value]=true;});
   if(editing && editing.id===me().id && !ativo) return toast("Você não pode desativar o seu próprio usuário.","err");
+  /* Travas anti-promocao (as regras do Firestore conferem tambem):
+     quem gerencia usuarios sem ser administrador nao cria/edita
+     administrador, nao edita a si mesmo, nao concede permissao
+     sensivel que nao tem e nao mexe em comissao de operador. */
+  if(!isAdmin()){
+    if(perfil==="administrador"||(editing&&editing.perfil==="administrador"))
+      return toast("Só o administrador cria ou edita outro administrador.","err");
+    if(editing&&editing.id===me().id)
+      return toast("Quem gerencia usuários sem ser administrador não edita a própria conta. Peça ao administrador.","err");
+    var sensiveis=["gerenciarUsuarios","configuracoes","comissoes","cancelar","reemitir","editarPrecos","cadastrarEventos"];
+    for(var si=0;si<sensiveis.length;si++){
+      var sp=sensiveis[si];
+      if(perms[sp]&&!(editing&&editing.permissoes&&editing.permissoes[sp])&&!(me().permissoes&&me().permissoes[sp]))
+        return toast("Você não pode conceder uma permissão que você não tem ("+sp+"). Peça ao administrador.","err");
+    }
+    if(editing&&((editing.comissaoModo||"padrao")!==comissaoModo||(Number(editing.comissaoValor)||0)!==comissaoValor))
+      return toast("Comissão de operador só o administrador altera.","err");
+    if(!editing&&(comissaoModo!=="padrao"||comissaoValor!==0))
+      return toast("Comissão de operador só o administrador define. Deixe no padrão do sistema.","err");
+  }
+  if(isAdmin()&&editing&&editing.id===me().id&&perfil!=="administrador")
+    return toast("Você não pode rebaixar o seu próprio usuário de administrador.","err");
   if(fsMode()){ saveUserFirestore(editing,{nome:nome,email:email,whatsapp:wa,senha:senha,perfil:perfil,ativo:ativo,permissoes:perms,comissaoModo:comissaoModo,comissaoValor:comissaoValor}); return; }
   var u=editing||{id:uid("usr"),criadoEm:Date.now()};
   u.nome=nome; u.email=email; u.whatsapp=wa; u.perfil=perfil; u.ativo=ativo; u.permissoes=perms;
   u.comissaoModo=comissaoModo; u.comissaoValor=comissaoValor;
-  if(senha) u.senha=senha;
+  if(senha) setLocalPassword(u,senha);
   if(!editing) state.users.push(u);
   audit(editing?"Editou operador":"Cadastrou operador", nome+" ("+ROLE_LABEL[perfil]+") · "+userComissaoLabel({comissaoModo:comissaoModo,comissaoValor:comissaoValor}));
   ui.editingUserId=""; save(); render();
@@ -2340,6 +2553,8 @@ function saveUser(){
 }
 function toggleUserActive(id){
   var u=userById(id); if(!u) return;
+  if(!isAdmin()&&(u.perfil==="administrador"||u.id===me().id))
+    return toast("Só o administrador ativa/desativa administrador ou a própria conta.","err");
   if(fsMode()){ fbDb.collection("usuarios").doc(id).update({ativo:!u.ativo})
     .then(function(){ audit(!u.ativo?"Reativou operador":"Desativou operador",u.nome); save(); toast(!u.ativo?"Operador reativado.":"Operador desativado — o histórico dele foi mantido."); })
     .catch(function(e){ toast("Não consegui alterar o operador: "+fsErr(e),"err"); }); return; }
@@ -2394,7 +2609,7 @@ function viewRelatorios(){
   var cancelados=visibleTickets().filter(function(t){return t.cancelado&&(!ui.reportEventId||t.eventoId===ui.reportEventId);}).length;
   var html='<div class="card section"><div class="grid2"><div class="field"><label>Evento</label>'+
     '<select onchange="ui.reportEventId=this.value;render()"><option value="">Todos os eventos</option>'+
-    state.events.map(function(e){return '<option value="'+e.id+'"'+(ui.reportEventId===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+'</select></div>'+
+    state.events.map(function(e){return '<option value="'+esc(e.id)+'"'+(ui.reportEventId===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+'</select></div>'+
     '<div class="field"><label>Exportar</label><div class="row"><button class="btn" onclick="exportCSV()">Baixar lista (CSV/planilha)</button></div></div></div>'+
     '<div class="stats" style="margin:8px 0 0"><div class="stat"><div class="ic-wrap">'+ICONS.vender+'</div><div class="num">'+list.length+'</div><div class="lbl">Ingressos vendidos</div></div>'+
     '<div class="stat"><div class="ic-wrap">'+ICONS.dinheiro+'</div><div class="num">'+money(total)+'</div><div class="lbl">Total arrecadado</div></div>'+
@@ -2475,9 +2690,9 @@ function commissionTableHtml(titulo,grupos,comAcao){
       var acao="";
       if(comAcao){
         if(can("comissoes")&&g.pendente>0)
-          acao='<button class="btn small primary" onclick="setCommissionPaid(\''+g.vendedorId+'\',\''+g.eventoId+'\',true)">Marcar como paga</button>';
+          acao='<button class="btn small primary" onclick="setCommissionPaid('+jsArg(g.vendedorId)+','+jsArg(g.eventoId)+',true)">Marcar como paga</button>';
         else if(can("comissoes")&&g.paga>0)
-          acao='<span class="badge green">Paga</span> <button class="btn small ghost" onclick="setCommissionPaid(\''+g.vendedorId+'\',\''+g.eventoId+'\',false)">Desfazer</button>';
+          acao='<span class="badge green">Paga</span> <button class="btn small ghost" onclick="setCommissionPaid('+jsArg(g.vendedorId)+','+jsArg(g.eventoId)+',false)">Desfazer</button>';
         else if(g.gerada>0)
           acao=g.pendente>0?'<span class="badge yellow">Pendente</span>':'<span class="badge green">Paga</span>';
         else acao='<span class="small muted">Sem comissão</span>';
@@ -2522,7 +2737,7 @@ function commissionSectionHtml(){
     (estornadas.length?" <b>"+estornadas.length+" ingresso(s) cancelado(s)</b> estornaram "+money(estornadaValor)+" de comissão (fora dos totais).":"")+'</p>'+
     '<div class="grid3">'+
     '<div class="field"><label>Evento</label><select aria-label="Evento das comissões" onchange="ui.commEventId=this.value;render()"><option value="">Todos os eventos</option>'+
-      state.events.map(function(e){return '<option value="'+e.id+'"'+(ui.commEventId===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+'</select></div>'+
+      state.events.map(function(e){return '<option value="'+esc(e.id)+'"'+(ui.commEventId===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+'</select></div>'+
     (todas?'<div class="field"><label>Vendedor</label><select aria-label="Vendedor das comissões" onchange="ui.commSellerId=this.value;render()"><option value="">Todos os vendedores</option>'+sellerOpts+'</select></div>':"")+
     '<div class="field"><label>Situação da comissão</label><select aria-label="Situação da comissão" onchange="ui.commStatus=this.value;render()">'+
       '<option value=""'+(ui.commStatus===""?" selected":"")+'>Todas</option>'+
@@ -2614,7 +2829,7 @@ function commissionCsvRows(list){
   return rows;
 }
 function downloadCSV(rows,filename){
-  var csv="﻿"+rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"';}).join(";");}).join("\r\n");
+  var csv="﻿"+rows.map(function(r){return r.map(csvCell).join(";");}).join("\r\n");
   var a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
   a.download=filename; a.click();
@@ -2653,7 +2868,7 @@ function viewConfig(){
   var c=state.config;
   return '<div class="card section"><h3>Dados da bilheteria</h3>'+
     '<div class="grid2"><div class="field"><label>Nome</label><input id="cfg-nome" value="'+esc(c.nome)+'"></div>'+
-    '<div class="field"><label>Logo (imagem)</label><input id="cfg-logo" aria-label="Logo da bilheteria" type="file" accept="image/*"></div>'+
+    '<div class="field"><label>Logo (imagem)</label><input id="cfg-logo" aria-label="Logo da bilheteria" type="file" accept="image/png,image/jpeg,image/webp"></div>'+
     '<div class="field"><label>WhatsApp oficial</label><input id="cfg-wa" value="'+esc(c.whatsappOficial)+'" placeholder="98 98829-2633"></div>'+
     '<div class="field"><label>E-mail da bilheteria</label><input id="cfg-email" type="email" value="'+esc(c.email)+'"></div>'+
     '<div class="field"><label>Instagram</label><input id="cfg-insta" value="'+esc(c.instagram)+'" placeholder="@bilheteriavip"></div>'+
@@ -2733,7 +2948,7 @@ function viewConfig(){
       '<option value="claro"'+(c.tema!=="escuro"?" selected":"")+'>Claro (padrão)</option>'+
       '<option value="escuro"'+(c.tema==="escuro"?" selected":"")+'>Escuro</option></select></div>'+
     '<div class="field"><label>Cor principal</label><div class="row">'+
-      ACCENTS.map(function(col){return '<button type="button" class="swatch'+(c.corPrincipal===col?" sel":"")+'" style="background:'+col+'" aria-label="Cor '+col+'" onclick="pickAccent(\''+col+'\',this)"></button>';}).join("")+
+      ACCENTS.map(function(col){return '<button type="button" class="swatch'+(c.corPrincipal===col?" sel":"")+'" style="background:'+col+'" aria-label="Cor '+col+'" onclick="pickAccent('+jsArg(col)+',this)"></button>';}).join("")+
       '<input type="hidden" id="cfg-cor" value="'+esc(c.corPrincipal)+'"></div></div></div></div>'+
 
     '<div class="card section" id="cfg-banco"><h3>Banco de dados — Firestore (principal)</h3>'+
@@ -2752,6 +2967,9 @@ function viewConfig(){
     '<li>Volte aqui e toque em <b>Testar conexão</b>: ele confere banco, regras, administrador criado e login neste aparelho, item por item.</li>'+
     '<li>Toque em <b>Entrar / criar administrador e migrar dados</b>: o sistema cria ou usa seu login do Firebase Authentication, conclui o cadastro do administrador no banco e envia clientes, eventos, lotes, ingressos, usuários e configurações para o Firestore.</li>'+
     '<li>Nos aparelhos dos vendedores e porteiros, é só abrir o sistema e <b>entrar com o e-mail e a senha do operador</b> — ninguém precisa colar configuração nenhuma.</li></ol></div>'+
+    '<div class="field"><label>App Check — chave do site reCAPTCHA v3 (opcional, desligado por padrão)</label>'+
+    '<input id="cfg-appcheck" value="'+esc(c.appCheckSiteKey||"")+'" placeholder="Deixe vazio para manter desligado" autocomplete="off">'+
+    '<div class="small muted">Só preencha depois de registrar o app Web no App Check do console. Sem a chave, nada muda. Não ligue a fiscalização (enforcement) antes de testar web e aplicativo — o app Android usa a mesma chave de API via REST.</div></div>'+
     '<div class="field"><label>Trocar de projeto (opcional)</label>'+
     '<textarea id="cfg-firebase" rows="4" placeholder="Deixe vazio para continuar no projeto '+esc(firebaseProjectId())+'. Cole outro firebaseConfig só se quiser trocar de projeto."></textarea>'+
     '<div class="small muted">A configuração atual fica guardada no sistema e não é mostrada na tela.</div></div>'+
@@ -2763,9 +2981,30 @@ function viewConfig(){
     (firebaseProjectId()!==DEFAULT_FIREBASE_CONFIG.projectId?'<button class="btn ghost" onclick="restoreDefaultFirebase()">Voltar ao projeto padrão ('+esc(DEFAULT_FIREBASE_CONFIG.projectId)+')</button>':"")+'</div>'+
     '<div class="field" style="margin-top:14px"><label>Regras de segurança completas — versão nova (cole em Firestore → Regras → Publicar)</label>'+
     '<textarea id="cfg-rules" rows="12" readonly>'+esc(firestoreRules())+'</textarea></div>'+
-    '<p class="small muted"><b>Importante — regras atualizadas nesta versão:</b> recopie e publique uma vez no projeto <b>'+esc(firebaseProjectId())+'</b>. Elas mantêm todas as travas (administrador faz tudo; vendedor só cria ingresso e lê as próprias vendas; porteiro só faz check-in; cortesia só o administrador emite/cancela; clientes só com a permissão Clientes e excluir só o administrador; público só lê o ingresso virtual pelo token) e corrigem três pontos: o administrador consegue <b>concluir o próprio cadastro</b> se a primeira tentativa parou no meio, a <b>migração</b> dos dados deste aparelho é aceita e permissões novas (clientes/comissões) não travam perfis antigos.</p></div>'+
+    '<p class="small muted"><b>Importante — regras novas da versão 2.3:</b> recopie e publique uma vez no projeto <b>'+esc(firebaseProjectId())+'</b>. Elas fecham a leitura das <b>configurações</b> (só perfil ativo — conta sem perfil não lê mais chave Pix/EmailJS), conferem <b>preço do lote, comissão, tipo/pagamento e baixa de estoque</b> de cada venda no banco, travam <b>promoção de perfil</b> por quem só gerencia usuários e validam os campos de cada coleção. O administrador continua conseguindo concluir o próprio cadastro e migrar os dados deste aparelho.</p></div>'+
+    '<div class="card section"><h3>Segurança e backup (versão 2.3)</h3>'+
+    '<p class="small muted" style="line-height:1.65"><b>Backup agora:</b> baixe uma cópia dos dados deste aparelho (sem senhas). O arquivo contém dados pessoais (CPF, WhatsApp) — guarde em local seguro e não compartilhe.<br>'+
+    '<b>No console do Firebase (uma vez, pelo administrador):</b> Authentication só com E-mail/senha, domínios autorizados só os usados, política de senha forte e contas antigas/órfãs removidas; alertas de cota/orçamento do projeto; backup automático/exportação agendada do Firestore conforme o plano; App Check registrado sem fiscalização até testar. No GitHub, ative a verificação em duas etapas (2FA).<br>'+
+    '<b>Pix:</b> confira o comprovante do comprador antes de enviar/entregar o ingresso — o sistema gera o QR Pix, mas a confirmação do pagamento continua manual.</p>'+
+    '<div class="row"><button class="btn" onclick="exportBackup()">Baixar backup (JSON, sem senhas)</button></div></div>'+
 
     '<div class="row" style="margin-bottom:30px"><button class="btn primary" onclick="saveConfig()">Salvar configurações</button></div>';
+}
+function exportBackup(){
+  var cfg=Object.assign({},state.config);
+  delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
+  var dados={versao:"2.3",exportadoEm:new Date().toISOString(),config:cfg,
+    usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
+      whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
+      permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
+      comissaoValor:Number(u.comissaoValor)||0,criadoEm:u.criadoEm||null}; }),
+    eventos:state.events,lotes:state.batches,ingressos:state.tickets,
+    clientes:state.clients,checkins:state.checkins,auditoria:state.audit};
+  var a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(dados,null,2)],{type:"application/json"}));
+  a.download="bilheteria-vip-backup.json"; a.click();
+  setTimeout(function(){URL.revokeObjectURL(a.href);},2000);
+  toast("Backup baixado. Guarde em local seguro: ele contém dados pessoais dos clientes.");
 }
 function pickAccent(col,btn){
   $("cfg-cor").value=col;
@@ -2782,6 +3021,11 @@ function saveConfig(){
   var chavePix=$("cfg-pix-chave")?$("cfg-pix-chave").value.trim():"";
   if(chavePix&&/\s/.test(chavePix))
     return toast("A chave Pix não pode ter espaços. Confira em Pagamento Pix.","err");
+  var urlPublicaNova=$("cfg-url").value.trim(), siteNovo=$("cfg-site").value.trim();
+  if(urlPublicaNova&&!safeHttpsUrl(urlPublicaNova))
+    return toast("A URL pública precisa começar com https:// (endereço seguro).","err");
+  if(siteNovo&&!safeHttpsUrl(siteNovo))
+    return toast("O site precisa começar com https:// (endereço seguro).","err");
   var novoFirebase=$("cfg-firebase")?$("cfg-firebase").value.trim():"";
   if(novoFirebase&&!parseFirebaseConfig(novoFirebase))
     return toast("Não consegui ler o novo firebaseConfig. Cole o objeto completo ou deixe o campo vazio para manter o projeto "+firebaseProjectId()+".","err");
@@ -2814,6 +3058,7 @@ function saveConfig(){
     if($("cfg-imprimir-auto")) c.imprimirAutoBalcao=$("cfg-imprimir-auto").checked;
     if($("cfg-rodape")) c.rodapeCupom=$("cfg-rodape").value.trim();
     c.tema=$("cfg-tema").value; c.corPrincipal=$("cfg-cor").value;
+    if($("cfg-appcheck")) c.appCheckSiteKey=$("cfg-appcheck").value.trim();
     if(novoFirebase) c.firebaseConfig=novoFirebase;
     c.firebaseAtivo=$("cfg-firebase-ativo").checked;
     audit("Alterou configurações",""); save(); render();
@@ -2987,7 +3232,17 @@ function initFirebase(rawOverride){
   if(!window.firebase || !firebase.firestore || !firebase.auth) return null;
   if(firebaseProjectMismatch(rawOverride||state.config.firebaseConfig)) return null;
   try{
-    if(!firebase.apps.length) firebase.initializeApp(cfg);
+    if(!firebase.apps.length){
+      firebase.initializeApp(cfg);
+      /* App Check opcional e desligado por padrao: so inicializa se o
+         administrador colou a chave do site em Configuracoes. Sem
+         enforcement no codigo. */
+      var acKey=String(state.config.appCheckSiteKey||"").trim();
+      if(acKey&&firebase.appCheck){
+        try{ firebase.appCheck().activate(
+          new firebase.appCheck.ReCaptchaV3Provider(acKey),true); }catch(e){}
+      }
+    }
     fbDb=firebase.firestore();
     if(!fbPersistenceTried){ fbPersistenceTried=true;
       try{ fbDb.enablePersistence({synchronizeTabs:true}).catch(function(){}); }catch(e){}
@@ -3042,25 +3297,66 @@ function fsErr(e,contexto){
     return "este registro já existe no Firestore. Atualize a tela e confira antes de cadastrar de novo.";
   if(/cancelled|aborted/i.test(m))
     return "a operação foi interrompida antes de terminar. Tente de novo.";
-  return "o Firebase respondeu com um erro inesperado"+(code?" (código: "+code+")":"")+". Verifique a internet, tente de novo e, se continuar, anote esse código e avise o suporte.";
+  return "o Firebase respondeu com um erro inesperado. Verifique a internet, tente de novo e, se continuar, avise o suporte informando o que você estava fazendo.";
 }
 function publicDoc(t){
   var e=eventById(t.eventoId);
   return {codigo:t.codigo,comprador:t.comprador,tipo:t.tipo,status:ticketStatus(t),entradas:t.entradas,
     eventoNome:e?e.nome:"",inicio:e?e.inicio:"",local:e?(e.local||""):"",observacoes:e?(e.observacoes||""):"",
-    bilheteria:state.config.nome,atualizadoEm:Date.now()};
+    bilheteria:state.config.nome,atualizadoEm:Date.now(),
+    ingressoId:t.id,eventoId:t.eventoId};
 }
 function profileDoc(u){
+  var perms={}, src=u.permissoes||defaultPerms(u.perfil);
+  PERMS.forEach(function(p){ perms[p[0]]=src[p[0]]===true; });
   return {nome:u.nome,email:u.email,whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
-    permissoes:u.permissoes||defaultPerms(u.perfil),
+    permissoes:perms,
     comissaoModo:u.comissaoModo||"padrao",comissaoValor:Number(u.comissaoValor)||0,
     criadoEm:u.criadoEm||Date.now()};
 }
+var CONFIG_SYNC_KEYS=["nome","logo","whatsappOficial","email","instagram","site","urlPublica",
+  "chavePix","nomeRecebedorPix","cidadePix","msgWhatsapp","msgEmailAssunto","msgDivulgacao",
+  "msgEmail","emailProvedor","emailRemetente","emailServicoId","emailTemplateId",
+  "emailChavePublica","appCheckSiteKey","emailObrigatorio","cpfObrigatorio",
+  "cortesiaSomenteAdmin","casalEntradasSeparadas","portariaSom","portariaVibrar",
+  "buscaManual","comissaoAtiva","comissaoTipo","comissaoValorPadrao","comissaoCortesia",
+  "comissaoAdmin","tema","corPrincipal","designLimpo","designProtech","firebaseAtivo"];
 function configDoc(){
-  var c=Object.assign({},state.config); delete c.firebaseConfig;
-  /* Impressao de cupom e por aparelho (balcao x celular): nao sincroniza. */
-  delete c.papelCupom; delete c.imprimirAutoBalcao; delete c.viasCupom; delete c.rodapeCupom;
+  /* Lista fechada: configuracao do projeto e impressao de cupom sao
+     deste aparelho e nao sincronizam. */
+  var c={}, d=defaultConfig();
+  CONFIG_SYNC_KEYS.forEach(function(k){
+    c[k]=state.config[k]!==undefined?state.config[k]:d[k]; });
   c.cortesiaSomenteAdmin=true; c.comissaoCortesia=false; return c;
+}
+function eventoDoc(e){
+  return {nome:e.nome||"",inicio:e.inicio||"",fim:e.fim||"",local:e.local||"",
+    descricao:e.descricao||"",observacoes:e.observacoes||"",
+    status:e.status||"rascunho",imagem:e.imagem||"",criadoEm:e.criadoEm||Date.now()};
+}
+function loteDoc(b,comVendidos){
+  normalizeBatch(b);
+  var d={eventoId:b.eventoId,nome:b.nome||"",ativo:b.ativo!==false};
+  ALL_TYPES.forEach(function(tp){
+    d["preco_"+tp]=tp==="cortesia"?0:(Number(b["preco_"+tp])||0);
+    d["qtd_"+tp]=Math.max(0,parseInt(b["qtd_"+tp])||0);
+    if(comVendidos)
+      d["vendidos_"+tp]=b["vendidos_"+tp]==null?soldCount(b.id,tp)
+        :Math.max(0,parseInt(b["vendidos_"+tp])||0);
+  });
+  return d;
+}
+function clienteDoc(c){
+  normalizeClient(c);
+  return {nome:c.nome,whatsapp:c.whatsapp,email:c.email||"",cpf:digits(c.cpf),
+    nascimento:c.nascimento||"",cidade:c.cidade||"",observacoes:c.observacoes||"",
+    autorizaDivulgacao:c.autorizaDivulgacao!==false,
+    criadoEm:c.criadoEm||Date.now(),atualizadoEm:c.atualizadoEm||Date.now(),
+    criadoPor:c.criadoPor||"",criadoPorId:c.criadoPorId||""};
+}
+function auditoriaDoc(a){
+  return {quando:a.quando,quem:a.quem,perfil:a.perfil||"",acao:a.acao,
+    detalhe:a.detalhe||"",sincronizado:true};
 }
 /* ---- Login / sessão ---- */
 function saveFirebaseFromLogin(){
@@ -3082,8 +3378,8 @@ function loginFirestore(email,senha){
        tem login neste aparelho entra localmente, sem sincronizar — e o
        aviso amarelo deixa isso claro, com venda bloqueada. */
     var local0=state.users.find(function(u){return u.email===email;});
-    if(local0&&local0.senha===senha&&local0.ativo){
-      state.sessionUserId=local0.id; save(false);
+    if(local0&&verifyLocalPassword(local0,senha)&&local0.ativo){
+      state.sessionUserId=local0.id; state.sessionAt=Date.now(); save(false);
       ui.view=local0.perfil==="porteiro"?"portaria":"painel"; render();
       toast("Entrei só com o login deste aparelho: o Firebase não carregou (verifique a internet). Vender e sincronizar ficam bloqueados até o login do banco concluir.","err");
       return;
@@ -3093,6 +3389,7 @@ function loginFirestore(email,senha){
       : "A biblioteca do Firebase não carregou. Verifique a internet e recarregue a página.","err");
   }
   ui.firebaseStatus="verificando"; updateDbLed();
+  ui._senhaLogin=senha;
   toast("Entrando com o login do banco de dados...");
   firebase.auth().signInWithEmailAndPassword(email,senha)
     .then(function(cred){
@@ -3113,8 +3410,8 @@ function loginFirestore(email,senha){
          com o aviso amarelo e a venda bloqueada. */
       var podeLocal=/auth\/network-request-failed|auth\/operation-not-allowed|auth\/configuration-not-found/.test(code);
       var local=state.users.find(function(u){return u.email===email;});
-      if(podeLocal&&local&&local.senha===senha&&local.ativo){
-        state.sessionUserId=local.id; save(false);
+      if(podeLocal&&local&&verifyLocalPassword(local,senha)&&local.ativo){
+        state.sessionUserId=local.id; state.sessionAt=Date.now(); save(false);
         ui.view=local.perfil==="porteiro"?"portaria":"painel"; render();
         toast("Entrei só com o login deste aparelho, porque o banco ainda não ligou: "+fsErr(e),"err");
         return;
@@ -3158,9 +3455,11 @@ function handleAuthUser(user){
       var eraLogin=!me()||state.sessionUserId!==user.uid;
       var local=userById(user.uid);
       var prof=normalizeUser(Object.assign({},local||{},{id:user.uid},p));
-      if(local&&local.senha) prof.senha=local.senha;
+      delete prof.senha;
+      if(local&&local.senhaHash) prof.senhaHash=local.senhaHash;
+      if(ui._senhaLogin){ setLocalPassword(prof,ui._senhaLogin); ui._senhaLogin=""; }
       state.users=state.users.filter(function(u){return u.id!==user.uid;}); state.users.push(prof);
-      state.sessionUserId=user.uid; save(false);
+      state.sessionUserId=user.uid; state.sessionAt=Date.now(); save(false);
       fbProfileOk=true; fbProfileUid=user.uid;
       ui.firebaseStatus="regras-ok"; ui.adminExists=true; ui.migrationErrors=null;
       /* Perfis antigos sem as permissões novas (clientes/comissões)
@@ -3183,7 +3482,7 @@ function handleAuthUser(user){
     if(localAdmin){
       toast("Login do banco encontrado. Concluindo o cadastro do administrador e migrando os dados deste aparelho...");
       activateFirestore({mode:"entrar",nome:localAdmin.nome,email:emailAuth,
-        whatsapp:localAdmin.whatsapp||"",senha:localAdmin.senha||"",jaAutenticado:true});
+        whatsapp:localAdmin.whatsapp||"",senha:"",jaAutenticado:true});
       return;
     }
     var localOutro=state.users.find(function(u){
@@ -3235,6 +3534,7 @@ function startListeners(){
       var md=snap.metadata||{};
       if(!md.fromCache&&!md.hasPendingWrites){
         fbServerOk=true; fbEverServerOk=true; fbFromCache=false; fbListenerError="";
+        state.syncedFirestore=true;
         if(ui.firebaseStatus!=="regras-ok") ui.firebaseStatus="regras-ok";
       }else if(md.fromCache&&!md.hasPendingWrites){
         fbFromCache=true;
@@ -3256,6 +3556,12 @@ function startListeners(){
       viasCupom:state.config.viasCupom,rodapeCupom:state.config.rodapeCupom};
     state.config=Object.assign(defaultConfig(),snap.data(),keep);
     state.config.cortesiaSomenteAdmin=true; state.config.comissaoCortesia=false;
+    /* Porteiro nao precisa de chave Pix/EmailJS neste aparelho. */
+    if(me()&&me().perfil==="porteiro"&&!can("configuracoes")){
+      ["chavePix","nomeRecebedorPix","cidadePix","emailServicoId",
+       "emailTemplateId","emailChavePublica","appCheckSiteKey"]
+        .forEach(function(k){ state.config[k]=""; });
+    }
     migrateDesign();
     lastSynced.configuracoes={geral:JSON.stringify(configDoc())};
     try{localStorage.setItem(LS_KEY,JSON.stringify(state));}catch(e){}
@@ -3265,7 +3571,20 @@ function startListeners(){
   on("lotes",fbDb.collection("lotes"),function(snap){
     state.batches=snapToArray(snap).map(normalizeBatch); markSynced("lotes",state.batches); save(false); });
   if(u && (can("verTodasVendas")||can("checkin")||can("buscarIngresso")||can("comissoes")))
-    on("ingressos",fbDb.collection("ingressos"),function(snap){ state.tickets=snapToArray(snap); save(false); });
+    on("ingressos",fbDb.collection("ingressos"),function(snap){
+      state.tickets=snapToArray(snap);
+      /* Portaria sem ver todas/comissoes: tira da memoria/cache o que
+         ela nao usa (valor, comissao, e-mail, vendedor). CPF fica
+         mascarado na tela e e necessario para a busca. */
+      if(u.perfil==="porteiro"&&!can("verTodasVendas")&&!can("comissoes"))
+        state.tickets.forEach(function(t){
+          delete t.valor; delete t.email; delete t.clienteId;
+          delete t.vendedorId; delete t.vendedorNome;
+          delete t.comissaoTipo; delete t.comissaoTaxa;
+          delete t.comissaoValor; delete t.comissaoPaga;
+          delete t.comissaoPagaEm; delete t.comissaoPagaPor;
+        });
+      save(false); });
   else if(u && can("verPropriasVendas"))
     on("ingressos",fbDb.collection("ingressos").where("vendedorId","==",fbAuthUser.uid),
       function(snap){ state.tickets=snapToArray(snap); save(false); });
@@ -3289,7 +3608,8 @@ function startListeners(){
       var arr=snapToArray(snap);
       state.users=arr.map(function(p){ var l=userById(p.id);
         var prof=normalizeUser(Object.assign({},l||{},p));
-        if(l&&l.senha) prof.senha=l.senha;
+        delete prof.senha;
+        if(l&&l.senhaHash) prof.senhaHash=l.senhaHash; else delete prof.senhaHash;
         return prof; });
       save(false);
       var eu=state.users.find(function(x){return x.id===fbProfileUid;});
@@ -3308,25 +3628,24 @@ function fsDiffSync(force){
      banco recusava o lote inteiro — até o que ele podia gravar. */
   var maps={};
   if(isAdmin()||can("configuracoes")) maps.configuracoes={geral:configDoc()};
+  var loteUpdate={};
   if(isAdmin()||can("cadastrarEventos")){
     maps.eventos={};
-    state.events.forEach(function(e){ maps.eventos[e.id]=e; });
+    state.events.forEach(function(e){ maps.eventos[e.id]=eventoDoc(e); });
   }
   if(isAdmin()||can("editarPrecos")){
     maps.lotes={};
     state.batches.forEach(function(b){
-      normalizeBatch(b);
-      var o=Object.assign({},b);
-      ALL_TYPES.forEach(function(tp){
-        if(o["vendidos_"+tp]==null) o["vendidos_"+tp]=soldCount(b.id,tp);
-      });
-      o.preco_cortesia=0;
-      maps.lotes[b.id]=o;
+      /* Lote que ja existe no banco: atualiza sem reenviar o contador
+         de vendidos (nao sobrescreve estoque com valor desatualizado). */
+      var conhecido=!!(lastSynced.lotes&&lastSynced.lotes[b.id]);
+      loteUpdate[b.id]=conhecido;
+      maps.lotes[b.id]=loteDoc(b,!conhecido);
     });
   }
   if(can("clientes")){
     maps.clientes={};
-    state.clients.forEach(function(c){ maps.clientes[c.id]=normalizeClient(c); });
+    state.clients.forEach(function(c){ maps.clientes[c.id]=clienteDoc(c); });
   }
   /* Auditoria: só entradas novas deste aparelho (criar). Reenviar as
      antigas viraria "atualizar", que as regras só deixam o
@@ -3335,30 +3654,56 @@ function fsDiffSync(force){
   if(auditNovas.length){
     maps.auditoria={};
     auditNovas.forEach(function(a){
-      maps.auditoria[a.id]=Object.assign({},a,{sincronizado:true}); });
+      maps.auditoria[a.id]=auditoriaDoc(a); });
   }
-  var batch=fbDb.batch(), writes=0, pendentes=[];
+  /* Um lote de escrita por colecao: um dado legado recusado numa
+     colecao nao bloqueia a sincronizacao das outras. */
+  var lotesEscrita={}, writes=0, pendentes=[];
+  function batchDe(col){
+    if(!lotesEscrita[col]) lotesEscrita[col]=fbDb.batch();
+    return lotesEscrita[col];
+  }
   Object.keys(maps).forEach(function(col){
     var cur=maps[col], prev=lastSynced[col]||{};
     Object.keys(cur).forEach(function(id){
       var json=JSON.stringify(cur[id]);
-      if(force || prev[id]!==json){
+      var prevJson=prev[id];
+      if(col==="lotes"&&loteUpdate[id]&&prevJson){
+        try{ var po=JSON.parse(prevJson);
+          ALL_TYPES.forEach(function(tp){ delete po["vendidos_"+tp]; });
+          prevJson=JSON.stringify(po);
+        }catch(e){}
+      }
+      if(force || prevJson!==json){
         var data=Object.assign({},cur[id]); delete data.id;
-        batch.set(fbDb.collection(col).doc(id),data); writes++;
+        if(col==="lotes"&&loteUpdate[id])
+          batchDe(col).update(fbDb.collection(col).doc(id),data);
+        else
+          batchDe(col).set(fbDb.collection(col).doc(id),data);
+        writes++;
         pendentes.push([col,id,json]);
       }
     });
     if(col==="eventos"||col==="lotes"||(col==="clientes"&&isAdmin())){
       Object.keys(prev).forEach(function(id){
         if(!cur[id]){
-          batch.delete(fbDb.collection(col).doc(id)); writes++;
+          batchDe(col).delete(fbDb.collection(col).doc(id)); writes++;
           pendentes.push([col,id,null]);
         }
       });
     }
   });
   if(!writes) return Promise.resolve(true);
-  return batch.commit().then(function(){
+  var cadeia=Promise.resolve(), primeiroErro=null;
+  Object.keys(lotesEscrita).forEach(function(col){
+    cadeia=cadeia.then(function(){
+      return lotesEscrita[col].commit().catch(function(e){
+        if(!primeiroErro) primeiroErro=e;
+      });
+    });
+  });
+  return cadeia.then(function(){
+    if(primeiroErro) throw primeiroErro;
     pendentes.forEach(function(p){
       lastSynced[p[0]]=lastSynced[p[0]]||{};
       if(p[2]===null) delete lastSynced[p[0]][p[1]];
@@ -3411,18 +3756,27 @@ function doSellFirestore(ev,batch,d){
     tickets.push(novo);
   }
   var loteRef=fbDb.collection("lotes").doc(batch.id), tipo=ui.sellType;
+  var evRef=fbDb.collection("eventos").doc(ev.id);
+  var precoEsperado=tipo==="cortesia"?0:round2(Number(batch["preco_"+tipo])||0);
   fbDb.runTransaction(function(tx){
-    return tx.get(loteRef).then(function(snap){
+    return tx.get(evRef).then(function(evSnap){
+      if(!evSnap.exists||evSnap.data().status!=="abertas")
+        throw new Error("As vendas deste evento não estão abertas. Atualize a tela e confira o evento.");
+      return tx.get(loteRef);
+    }).then(function(snap){
       if(!snap.exists) throw new Error("Lote não encontrado no Firestore.");
       var lote=snap.data(), vendidos=Number(lote["vendidos_"+tipo])||0, total=Number(lote["qtd_"+tipo])||0;
+      if(lote.eventoId!==ev.id||lote.ativo!==true)
+        throw new Error("Este lote não está ativo para este evento. Atualize a tela e escolha o lote de novo.");
+      var precoBanco=tipo==="cortesia"?0:round2(Number(lote["preco_"+tipo])||0);
+      if(precoBanco!==precoEsperado)
+        throw new Error("O preço deste lote mudou para "+money(precoBanco)+". Confira o valor com o comprador e gere a venda de novo.");
       if(vendidos+d.qtd>total) throw new Error(tipo==="cortesia"
         ? "Cortesias esgotadas neste lote: restam apenas "+Math.max(0,total-vendidos)+" cortesia(s)."
         : "ESGOTADO: restam "+Math.max(0,total-vendidos)+" ingresso(s) "+TYPE_LABEL[tipo]+" neste lote.");
       var upd={}; upd["vendidos_"+tipo]=vendidos+d.qtd; tx.update(loteRef,upd);
-      if(can("clientes")){
-        var cliData=Object.assign({},cliente); delete cliData.id;
-        tx.set(fbDb.collection("clientes").doc(cliente.id),cliData);
-      }
+      if(can("clientes"))
+        tx.set(fbDb.collection("clientes").doc(cliente.id),clienteDoc(cliente));
       tickets.forEach(function(t){
         var data=Object.assign({},t); delete data.id;
         tx.set(fbDb.collection("ingressos").doc(t.id),data);
@@ -3433,7 +3787,7 @@ function doSellFirestore(ev,batch,d){
     ui.sellDraft=null;
     if(can("clientes")){
       lastSynced.clientes=lastSynced.clientes||{};
-      lastSynced.clientes[cliente.id]=JSON.stringify(cliente);
+      lastSynced.clientes[cliente.id]=JSON.stringify(clienteDoc(cliente));
     }
     tickets.forEach(function(t){ state.tickets.push(t); });
     batch["vendidos_"+tipo]=(Number(batch["vendidos_"+tipo])||0)+d.qtd;
@@ -3577,7 +3931,9 @@ function saveUserFirestore(editing,d){
   if(editing){
     fbDb.collection("usuarios").doc(editing.id).update(profileDoc(Object.assign({},editing,d)))
     .then(function(){
-      Object.assign(editing,d);
+      var clean=Object.assign({},d); delete clean.senha;
+      Object.assign(editing,clean);
+      if(d.senha&&editing.id===fbAuthUser.uid) setLocalPassword(editing,d.senha);
       if(d.senha && editing.id===fbAuthUser.uid)
         return firebase.auth().currentUser.updatePassword(d.senha)
           .then(function(){ toast("Operador e senha atualizados!"); });
@@ -3594,7 +3950,8 @@ function saveUserFirestore(editing,d){
     return fbDb.collection("usuarios").doc(uid2).set(profileDoc(Object.assign({criadoEm:Date.now()},d)))
       .then(function(){ return uid2; });
   }).then(function(uid2){
-    state.users.push(Object.assign({id:uid2,criadoEm:Date.now()},d));
+    var clean2=Object.assign({},d); delete clean2.senha;
+    state.users.push(Object.assign({id:uid2,criadoEm:Date.now()},clean2));
     audit("Cadastrou operador",d.nome+" ("+ROLE_LABEL[d.perfil]+") · "+userComissaoLabel(d));
     save(); render();
     toast("Operador cadastrado! Passe o e-mail e a senha para "+d.nome+".");
@@ -3730,18 +4087,20 @@ function migrateLocalData(adminUid,idMap){
   grupo("usuários","usuarios",state.users.filter(function(u){return idMap[u.id];})
     .map(function(u){ return [idMap[u.id],profileDoc(u)]; }));
   grupo("eventos","eventos",state.events.map(function(e){
-    var d=Object.assign({},e); delete d.id; return [e.id,d]; }));
+    return [e.id,eventoDoc(e)]; }));
   grupo("lotes","lotes",state.batches.map(function(b){
-    normalizeBatch(b);
-    var d=Object.assign({},b); delete d.id;
+    var d=loteDoc(b,true);
     ALL_TYPES.forEach(function(tp){ d["vendidos_"+tp]=soldCount(b.id,tp); });
-    d.preco_cortesia=0;
     return [b.id,d]; }));
   grupo("clientes","clientes",state.clients.map(function(c){
-    var d=Object.assign({},normalizeClient(c)); delete d.id; return [c.id,d]; }));
+    return [c.id,clienteDoc(c)]; }));
   grupo("ingressos","ingressos",state.tickets.map(function(t){
     var d=Object.assign({},t); delete d.id;
     d.vendedorId=idMap[t.vendedorId]||t.vendedorId; d.status=ticketStatus(t);
+    d.clienteId=d.clienteId||""; d.cpf=digits(d.cpf); d.email=d.email||"";
+    if(!d.comissaoTipo){ d.comissaoTipo="sem"; d.comissaoTaxa=0;
+      d.comissaoValor=0; d.comissaoPaga=false; d.comissaoPagaEm=null;
+      d.comissaoPagaPor=""; }
     return [t.id,d]; }));
   grupo("ingressos virtuais","ingressosPublicos",state.tickets.map(function(t){
     return [t.token,publicDoc(t)]; }));
@@ -3750,7 +4109,7 @@ function migrateLocalData(adminUid,idMap){
     d.porteiroId=idMap[c.porteiroId]||c.porteiroId||adminUid;
     return [c.id,d]; }));
   grupo("auditoria","auditoria",state.audit.slice(0,300).map(function(a){
-    var d=Object.assign({},a,{sincronizado:true}); delete d.id; return [a.id,d]; }));
+    return [a.id,auditoriaDoc(a)]; }));
 
   var erros=[], total=0, chain=Promise.resolve();
   grupos.forEach(function(g){
@@ -3798,7 +4157,8 @@ function finishMigration(user,adminLocal,idMap,res){
   state.tickets.forEach(function(t){ if(idMap[t.vendedorId]) t.vendedorId=idMap[t.vendedorId]; });
   state.checkins.forEach(function(c){ if(idMap[c.porteiroId]) c.porteiroId=idMap[c.porteiroId]; });
   state.audit.forEach(function(a){ a.sincronizado=true; });
-  state.sessionUserId=user.uid;
+  state.sessionUserId=user.uid; state.sessionAt=Date.now();
+  state.syncedFirestore=true;
   fbProfileOk=true; fbProfileUid=user.uid;
   ui.firebaseStatus="regras-ok"; ui.adminExists=true; ui.migrationErrors=null;
   audit("Conectou ao banco de dados","Administrador autenticado no Firebase e dados deste aparelho migrados para o Firestore");
@@ -3849,7 +4209,7 @@ function activateFirestore(opts){
   var nome=opts.nome||adminLocal.nome||"",
       email=(opts.email||adminLocal.email||"").toLowerCase(),
       wa=opts.whatsapp!=null?opts.whatsapp:(adminLocal.whatsapp||""),
-      senha=opts.senha||adminLocal.senha||"";
+      senha=opts.senha||"";
   if(!nome||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){
     toast("Informe nome e e-mail válidos do administrador para conectar ao banco.","err");
     openBancoFlow(); return;
@@ -3860,7 +4220,7 @@ function activateFirestore(opts){
     openBancoFlow(); return;
   }
   adminLocal.nome=nome; adminLocal.email=email; adminLocal.whatsapp=wa;
-  if(senha) adminLocal.senha=senha;
+  if(senha) setLocalPassword(adminLocal,senha);
   adminLocal.perfil="administrador"; adminLocal.ativo=true; normalizeUser(adminLocal);
   if(!me()||isAdmin()) state.sessionUserId=adminLocal.id;
   save(false);
@@ -3898,8 +4258,12 @@ function activateFirestore(opts){
       chain=chain.then(function(){
         if(idMap[u.id]) return;
         if(String(u.id).indexOf("usr_")!==0){ idMap[u.id]=u.id; return; }
+        /* Senha local agora e guardada com hash (nunca em texto
+           puro), entao nao da para criar o login do operador
+           automaticamente: o administrador redefine a senha dele
+           em Usuarios depois da migracao. */
         if(!u.senha||u.senha.length<6){
-          errosOperadores.push("operador "+u.nome+": sem senha válida (mínimo 6 caracteres) — ajuste em Usuários e migre de novo");
+          errosOperadores.push("operador "+u.nome+": por segurança a senha local não fica mais em texto puro — depois de migrar, cadastre/redefina a senha dele em Usuários para criar o login do banco");
           return;
         }
         return createAuthUser(u.email,u.senha)
@@ -3967,191 +4331,7 @@ function renderPublicNotFound(){
 }
 /* ---- Regras de segurança completas ---- */
 function firestoreRules(){
-  return [
-"rules_version = '2';",
-"// Bilheteria VIP - regras de seguranca (versao corrigida).",
-"// Cole em Firestore Database > Regras e toque em Publicar.",
-"service cloud.firestore {",
-"  match /databases/{database}/documents {",
-"    function signedIn() { return request.auth != null; }",
-"    function me() {",
-"      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;",
-"    }",
-"    function hasUser() {",
-"      return signedIn() && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));",
-"    }",
-"    function active() { return hasUser() && me().get('ativo', false) == true; }",
-"    // get() com padrao: perfil antigo sem uma permissao nova",
-"    // (clientes/comissoes) nao trava as outras gravacoes.",
-"    function perm(p) {",
-"      return active() && me().get('permissoes', {}).get(p, false) == true;",
-"    }",
-"    function isAdmin() {",
-"      return active() && me().get('perfil', '') == 'administrador';",
-"    }",
-"    function bootstrap() {",
-"      return get(/databases/$(database)/documents/configuracoes/bootstrap).data;",
-"    }",
-"    function hasBootstrap() {",
-"      return exists(/databases/$(database)/documents/configuracoes/bootstrap);",
-"    }",
-"",
-"    // Operadores: perfil + permissoes individuais.",
-"    // O primeiro administrador nasce se ainda nao houver bootstrap.",
-"    // Se a primeira tentativa parou no meio (bootstrap criado e",
-"    // perfil nao), o proprio administrador conclui o cadastro:",
-"    // o bootstrap guarda o uid dele e so esse uid pode criar o perfil.",
-"    match /usuarios/{uid} {",
-"      allow get: if signedIn() && (request.auth.uid == uid",
-"        || isAdmin() || perm('gerenciarUsuarios'));",
-"      allow list: if isAdmin() || perm('gerenciarUsuarios');",
-"      allow create: if isAdmin() || perm('gerenciarUsuarios')",
-"        || (signedIn() && request.auth.uid == uid",
-"            && request.resource.data.get('perfil', '') == 'administrador'",
-"            && (!hasBootstrap()",
-"                || bootstrap().get('adminUid', '') == request.auth.uid));",
-"      allow update, delete: if isAdmin() || perm('gerenciarUsuarios');",
-"    }",
-"",
-"    match /configuracoes/{doc} {",
-"      // bootstrap: leitura publica so para a tela de login saber se o",
-"      // administrador ja foi criado (so guarda o uid e a data).",
-"      allow get: if signedIn() || doc == 'bootstrap';",
-"      allow create: if isAdmin() || perm('configuracoes')",
-"        || (doc == 'bootstrap' && signedIn()",
-"            && request.resource.data.get('adminUid', '') == request.auth.uid",
-"            && !hasBootstrap());",
-"      allow update: if isAdmin() || perm('configuracoes');",
-"      allow delete: if isAdmin();",
-"    }",
-"",
-"    match /eventos/{id} {",
-"      allow read: if active();",
-"      allow create, update, delete: if isAdmin() || perm('cadastrarEventos');",
-"    }",
-"",
-"    // Lotes: vendedor so baixa a quantidade vendida (transacao da venda",
-"    // ou devolucao no cancelamento), sem passar do estoque, sem ficar",
-"    // negativo e sem mexer em preco/quantidade. A baixa de CORTESIA",
-"    // (vendidos_cortesia) so o administrador faz.",
-"    match /lotes/{id} {",
-"      allow read: if active();",
-"      allow create, delete: if isAdmin() || perm('editarPrecos');",
-"      allow update: if isAdmin() || perm('editarPrecos')",
-"        || (isAdmin()",
-"            && request.resource.data.diff(resource.data).affectedKeys()",
-"                 .hasOnly(['vendidos_masculino','vendidos_feminino','vendidos_casal','vendidos_cortesia']))",
-"        || ((perm('vender') || perm('cancelar'))",
-"            && request.resource.data.diff(resource.data).affectedKeys()",
-"                 .hasOnly(['vendidos_masculino','vendidos_feminino','vendidos_casal'])",
-"            && request.resource.data.get('vendidos_masculino', 0) >= 0",
-"            && request.resource.data.get('vendidos_feminino', 0) >= 0",
-"            && request.resource.data.get('vendidos_casal', 0) >= 0",
-"            && request.resource.data.get('vendidos_masculino', 0) <= resource.data.get('qtd_masculino', 0)",
-"            && request.resource.data.get('vendidos_feminino', 0) <= resource.data.get('qtd_feminino', 0)",
-"            && request.resource.data.get('vendidos_casal', 0) <= resource.data.get('qtd_casal', 0));",
-"    }",
-"",
-"    // Ingressos: vendedor cria e le so as proprias vendas;",
-"    // porteiro le para validar e so altera os campos do check-in;",
-"    // quem tem a permissao de comissoes le todas as vendas e so altera",
-"    // os campos de pagamento da comissao (sem mexer em preco/valor).",
-"    // CORTESIA: so o ADMINISTRADOR cria ingresso do tipo cortesia (ou",
-"    // com pagamento cortesia), sempre com valor 0 e sem comissao.",
-"    // CANCELAMENTO: o administrador cancela QUALQUER ingresso vendido",
-"    // (de qualquer vendedor, incluindo cortesia). Vendedor so cancela",
-"    // os proprios, com a permissao 'cancelar', e ingresso ja utilizado",
-"    // (entradas > 0, incluindo casal parcial) nao cancela.",
-"    // O administrador tambem cria ingressos na migracao dos dados",
-"    // locais (historico vendido por outros operadores).",
-"    match /ingressos/{id} {",
-"      allow get, list: if isAdmin() || perm('verTodasVendas') || perm('checkin')",
-"        || perm('buscarIngresso') || perm('comissoes')",
-"        || (perm('verPropriasVendas')",
-"            && resource.data.get('vendedorId', '') == request.auth.uid);",
-"      allow create: if (isAdmin()",
-"            && (request.resource.data.get('tipo', '') != 'cortesia'",
-"                || (request.resource.data.get('pagamento', '') == 'cortesia'",
-"                    && request.resource.data.get('valor', 0) == 0",
-"                    && request.resource.data.get('comissaoValor', 0) == 0)))",
-"        || (perm('vender')",
-"            && request.resource.data.get('vendedorId', '') == request.auth.uid",
-"            && request.resource.data.get('tipo', '') != 'cortesia'",
-"            && request.resource.data.get('pagamento', '') != 'cortesia'",
-"            && request.resource.data.get('valor', 0) >= 0);",
-"      allow update: if isAdmin()",
-"        || (perm('cancelar')",
-"            && resource.data.get('vendedorId', '') == request.auth.uid",
-"            && resource.data.get('tipo', '') != 'cortesia'",
-"            && resource.data.get('pagamento', '') != 'cortesia'",
-"            && resource.data.get('entradas', 0) == 0",
-"            && request.resource.data.get('cancelado', false) == true",
-"            && request.resource.data.diff(resource.data).affectedKeys()",
-"                 .hasOnly(['cancelado','status','canceladoEm','canceladoPor','canceladoPorId','motivoCancelamento']))",
-"        || (perm('reemitir')",
-"            && resource.data.get('tipo', '') != 'cortesia'",
-"            && resource.data.get('pagamento', '') != 'cortesia'",
-"            && request.resource.data.diff(resource.data).affectedKeys()",
-"                 .hasOnly(['codigo','token']))",
-"        || (perm('comissoes')",
-"            && resource.data.get('tipo', '') != 'cortesia'",
-"            && resource.data.get('pagamento', '') != 'cortesia'",
-"            && request.resource.data.diff(resource.data).affectedKeys()",
-"                 .hasOnly(['comissaoPaga','comissaoPagaEm','comissaoPagaPor']))",
-"        || (perm('checkin') && resource.data.get('cancelado', false) == false",
-"            && request.resource.data.diff(resource.data).affectedKeys()",
-"                 .hasOnly(['entradas','checkins','status','ultimoCheckinEm'])",
-"            && request.resource.data.get('entradas', 0) > resource.data.get('entradas', 0)",
-"            && request.resource.data.get('entradas', 0) <= (resource.data.get('tipo', '') == 'casal' ? 2 : 1));",
-"      allow delete: if isAdmin();",
-"    }",
-"",
-"    match /checkins/{id} {",
-"      allow read: if isAdmin() || perm('checkin') || perm('verContador')",
-"        || perm('relatorios') || perm('verTodasVendas');",
-"      // Administrador cria na migracao do historico da portaria.",
-"      allow create: if isAdmin()",
-"        || (perm('checkin')",
-"            && request.resource.data.get('porteiroId', '') == request.auth.uid);",
-"      allow update, delete: if isAdmin();",
-"    }",
-"",
-"    match /auditoria/{id} {",
-"      allow read: if isAdmin() || perm('relatorios');",
-"      allow create: if active();",
-"      allow update, delete: if isAdmin();",
-"    }",
-"",
-"    // Ingresso virtual publico: leitura so pelo token (id do documento),",
-"    // sem preco, pagamento ou dados sensiveis. Listar e proibido.",
-"    // Cortesia publica so nasce pelas maos do administrador.",
-"    match /ingressosPublicos/{token} {",
-"      allow get: if true;",
-"      allow list: if false;",
-"      allow create: if isAdmin()",
-"        || (perm('vender') && request.resource.data.get('tipo', '') != 'cortesia')",
-"        || (perm('checkin') && request.resource.data.get('tipo', '') != 'cortesia');",
-"      allow update: if isAdmin() || perm('checkin')",
-"        || ((perm('cancelar') || perm('reemitir'))",
-"            && resource.data.get('tipo', '') != 'cortesia');",
-"      allow delete: if isAdmin()",
-"        || (perm('reemitir') && resource.data.get('tipo', '') != 'cortesia');",
-"    }",
-"",
-"    // Clientes (base para eventos futuros): quem tem a permissao",
-"    // 'clientes' (padrao: administrador e vendedor) le, cadastra e",
-"    // edita; EXCLUIR cliente so o administrador. Porteiro nao acessa.",
-"    match /clientes/{id} {",
-"      allow read, create, update: if isAdmin() || perm('clientes');",
-"      allow delete: if isAdmin();",
-"    }",
-"",
-"    match /{documento=**} {",
-"      allow read, write: if false;",
-"    }",
-"  }",
-"}"
-  ].join("\n");
+  return "rules_version = '2';\n// Bilheteria VIP - regras de seguranca 2.3 (16/12/2026).\n// Cole em Firestore Database > Regras e toque em Publicar.\n// Correcoes da auditoria: configuracao so para perfil ativo; preco,\n// comissao, tipo, pagamento e baixa de estoque conferidos no banco;\n// promocoes de perfil travadas; esquemas de campos por colecao.\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    function signedIn() { return request.auth != null; }\n    function me() {\n      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;\n    }\n    function hasUser() {\n      return signedIn() && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));\n    }\n    function active() { return hasUser() && me().get('ativo', false) == true; }\n    function perm(p) {\n      return active() && me().get('permissoes', {}).get(p, false) == true;\n    }\n    function isAdmin() {\n      return active() && me().get('perfil', '') == 'administrador';\n    }\n    function bootstrap() {\n      return get(/databases/$(database)/documents/configuracoes/bootstrap).data;\n    }\n    function hasBootstrap() {\n      return exists(/databases/$(database)/documents/configuracoes/bootstrap);\n    }\n    function bootstrapAdminUid() {\n      return hasBootstrap() ? bootstrap().get('adminUid', '') : '';\n    }\n    function agoraMs() { return request.time.toMillis(); }\n    function pertoDeAgora(v) {\n      return v is number && v >= agoraMs() - 604800000 && v <= agoraMs() + 86400000;\n    }\n\n    // ---------- validadores genericos ----------\n    function strOk(d, k, max) {\n      return !(k in d) || (d[k] is string && d[k].size() <= max);\n    }\n    function strReq(d, k, min, max) {\n      return k in d && d[k] is string && d[k].size() >= min && d[k].size() <= max;\n    }\n    function boolOk(d, k) { return !(k in d) || d[k] is bool; }\n    function numOk(d, k, min, max) {\n      return !(k in d) || (d[k] is number && d[k] >= min && d[k] <= max);\n    }\n    function intOk(d, k, min, max) {\n      return !(k in d) || (d[k] is int && d[k] >= min && d[k] <= max);\n    }\n    function idOk(v) {\n      return v is string && v.matches('^[A-Za-z0-9_-]{1,80}$');\n    }\n    function emailOk(v) {\n      return v is string && v.size() <= 160\n        && (v == '' || v.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$'));\n    }\n    function whatsOk(v) {\n      return v is string && v.matches('^[+0-9 ()-]{10,20}$');\n    }\n    function cpfOk(v) {\n      return v is string && (v == '' || v.matches('^[0-9]{11}$'));\n    }\n    // Foto: so imagem embutida (JPEG/PNG/WebP re-codificada) ou URL\n    // http/https. Os aplicativos nao exibem foto http (so https/data).\n    function imagemOk(v) {\n      return v is string && v.size() <= 1000000\n        && (v == ''\n          || v.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')\n          || v.matches('^https://[^ ]+$')\n          || v.matches('^http://[^ ]+$'));\n    }\n    function permsOk(p) {\n      return p is map\n        && p.keys().hasOnly(['vender','reenviar','cancelar','reemitir',\n          'verPropriasVendas','verTodasVendas','verEventos','cadastrarEventos',\n          'editarPrecos','checkin','buscarIngresso','verContador','relatorios',\n          'comissoes','gerenciarUsuarios','clientes','configuracoes'])\n        && (!('vender' in p) || p.vender is bool)\n        && (!('reenviar' in p) || p.reenviar is bool)\n        && (!('cancelar' in p) || p.cancelar is bool)\n        && (!('reemitir' in p) || p.reemitir is bool)\n        && (!('verPropriasVendas' in p) || p.verPropriasVendas is bool)\n        && (!('verTodasVendas' in p) || p.verTodasVendas is bool)\n        && (!('verEventos' in p) || p.verEventos is bool)\n        && (!('cadastrarEventos' in p) || p.cadastrarEventos is bool)\n        && (!('editarPrecos' in p) || p.editarPrecos is bool)\n        && (!('checkin' in p) || p.checkin is bool)\n        && (!('buscarIngresso' in p) || p.buscarIngresso is bool)\n        && (!('verContador' in p) || p.verContador is bool)\n        && (!('relatorios' in p) || p.relatorios is bool)\n        && (!('comissoes' in p) || p.comissoes is bool)\n        && (!('gerenciarUsuarios' in p) || p.gerenciarUsuarios is bool)\n        && (!('clientes' in p) || p.clientes is bool)\n        && (!('configuracoes' in p) || p.configuracoes is bool);\n    }\n    function perfilOk(d) {\n      return d.keys().hasOnly(['nome','email','whatsapp','perfil','ativo',\n          'permissoes','comissaoModo','comissaoValor','criadoEm'])\n        && d.keys().hasAll(['nome','email','perfil','ativo','permissoes'])\n        && strReq(d, 'nome', 1, 120)\n        && emailOk(d.email) && d.email != ''\n        && strOk(d, 'whatsapp', 20)\n        && d.perfil in ['administrador','vendedor','porteiro']\n        && d.ativo is bool\n        && permsOk(d.permissoes)\n        && (!('comissaoModo' in d)\n            || d.comissaoModo in ['padrao','percentual','fixo','sem'])\n        && numOk(d, 'comissaoValor', 0, 10000)\n        && (d.get('comissaoModo', 'padrao') != 'percentual'\n            || d.get('comissaoValor', 0) <= 100)\n        && numOk(d, 'criadoEm', 0, 4102444800000);\n    }\n    function configOk(d) {\n      return d.keys().hasOnly(['nome','logo','whatsappOficial','email',\n          'instagram','site','urlPublica','chavePix','nomeRecebedorPix',\n          'cidadePix','msgWhatsapp','msgEmailAssunto','msgDivulgacao',\n          'msgEmail','emailProvedor','emailRemetente','emailServicoId',\n          'emailTemplateId','emailChavePublica','appCheckSiteKey',\n          'emailObrigatorio','cpfObrigatorio','cortesiaSomenteAdmin',\n          'casalEntradasSeparadas','portariaSom','portariaVibrar',\n          'buscaManual','comissaoAtiva','comissaoTipo','comissaoValorPadrao',\n          'comissaoCortesia','comissaoAdmin','tema','corPrincipal',\n          'designLimpo','designProtech','firebaseAtivo'])\n        && strReq(d, 'nome', 1, 120)\n        && (!('logo' in d) || imagemOk(d.logo))\n        && strOk(d, 'whatsappOficial', 40) && strOk(d, 'email', 160)\n        && strOk(d, 'instagram', 80) && strOk(d, 'site', 300)\n        && strOk(d, 'urlPublica', 300)\n        && (!('site' in d) || d.site == ''\n            || d.site.matches('^https?://[^ ]+$'))\n        && (!('urlPublica' in d) || d.urlPublica == ''\n            || d.urlPublica.matches('^https?://[^ ]+$'))\n        && strOk(d, 'chavePix', 140)\n        && (!('chavePix' in d) || d.chavePix.matches('^[^ ]*$'))\n        && strOk(d, 'nomeRecebedorPix', 80) && strOk(d, 'cidadePix', 80)\n        && strOk(d, 'msgWhatsapp', 2000) && strOk(d, 'msgEmailAssunto', 300)\n        && strOk(d, 'msgDivulgacao', 2000) && strOk(d, 'msgEmail', 4000)\n        && (!('emailProvedor' in d) || d.emailProvedor in ['mailto','emailjs'])\n        && strOk(d, 'emailRemetente', 160) && strOk(d, 'emailServicoId', 120)\n        && strOk(d, 'emailTemplateId', 120) && strOk(d, 'emailChavePublica', 200)\n        && strOk(d, 'appCheckSiteKey', 200)\n        && boolOk(d, 'emailObrigatorio') && boolOk(d, 'cpfObrigatorio')\n        && boolOk(d, 'casalEntradasSeparadas') && boolOk(d, 'portariaSom')\n        && boolOk(d, 'portariaVibrar') && boolOk(d, 'buscaManual')\n        && boolOk(d, 'comissaoAtiva') && boolOk(d, 'comissaoAdmin')\n        && boolOk(d, 'designLimpo') && boolOk(d, 'designProtech')\n        && boolOk(d, 'firebaseAtivo')\n        // Regras fixas do sistema: cortesia so do administrador e sem comissao.\n        && d.get('cortesiaSomenteAdmin', true) == true\n        && d.get('comissaoCortesia', false) == false\n        && (!('comissaoTipo' in d) || d.comissaoTipo in ['percentual','fixo'])\n        && numOk(d, 'comissaoValorPadrao', 0, 10000)\n        && (d.get('comissaoTipo', 'percentual') != 'percentual'\n            || d.get('comissaoValorPadrao', 0) <= 100)\n        && (!('tema' in d) || d.tema in ['claro','escuro'])\n        && (!('corPrincipal' in d)\n            || d.corPrincipal.matches('^#[0-9A-Fa-f]{6}$'));\n    }\n    function eventoOk(d) {\n      return d.keys().hasOnly(['nome','inicio','fim','local','descricao',\n          'observacoes','status','imagem','criadoEm'])\n        && d.keys().hasAll(['nome','inicio','status'])\n        && strReq(d, 'nome', 1, 160) && strReq(d, 'inicio', 1, 40)\n        && strOk(d, 'fim', 40) && strOk(d, 'local', 240)\n        && strOk(d, 'descricao', 2000) && strOk(d, 'observacoes', 1000)\n        && d.status in ['rascunho','abertas','encerradas','encerrado','cancelado']\n        && (!('imagem' in d) || imagemOk(d.imagem))\n        && numOk(d, 'criadoEm', 0, 4102444800000);\n    }\n    function loteOk(d) {\n      return d.keys().hasOnly(['eventoId','nome','ativo',\n          'preco_masculino','qtd_masculino','vendidos_masculino',\n          'preco_feminino','qtd_feminino','vendidos_feminino',\n          'preco_casal','qtd_casal','vendidos_casal',\n          'preco_cortesia','qtd_cortesia','vendidos_cortesia'])\n        && d.keys().hasAll(['eventoId','nome','ativo',\n          'preco_masculino','qtd_masculino','preco_feminino','qtd_feminino',\n          'preco_casal','qtd_casal','preco_cortesia','qtd_cortesia'])\n        && idOk(d.eventoId) && strReq(d, 'nome', 1, 120) && d.ativo is bool\n        && numOk(d, 'preco_masculino', 0, 100000)\n        && numOk(d, 'preco_feminino', 0, 100000)\n        && numOk(d, 'preco_casal', 0, 100000)\n        && d.preco_cortesia == 0\n        && intOk(d, 'qtd_masculino', 0, 100000)\n        && intOk(d, 'qtd_feminino', 0, 100000)\n        && intOk(d, 'qtd_casal', 0, 100000)\n        && intOk(d, 'qtd_cortesia', 0, 100000)\n        && intOk(d, 'vendidos_masculino', 0, 100000)\n        && intOk(d, 'vendidos_feminino', 0, 100000)\n        && intOk(d, 'vendidos_casal', 0, 100000)\n        && intOk(d, 'vendidos_cortesia', 0, 100000);\n    }\n    function clienteOk(d) {\n      return d.keys().hasOnly(['nome','whatsapp','email','cpf','nascimento',\n          'cidade','observacoes','autorizaDivulgacao','criadoEm',\n          'atualizadoEm','criadoPor','criadoPorId'])\n        && d.keys().hasAll(['nome','whatsapp'])\n        && strReq(d, 'nome', 1, 160) && whatsOk(d.whatsapp)\n        && (!('email' in d) || emailOk(d.email))\n        && (!('cpf' in d) || cpfOk(d.cpf))\n        && strOk(d, 'nascimento', 10) && strOk(d, 'cidade', 120)\n        && strOk(d, 'observacoes', 1000)\n        && boolOk(d, 'autorizaDivulgacao')\n        && numOk(d, 'criadoEm', 0, 4102444800000)\n        && numOk(d, 'atualizadoEm', 0, 4102444800000)\n        && strOk(d, 'criadoPor', 120)\n        && (!('criadoPorId' in d) || d.criadoPorId == ''\n            || idOk(d.criadoPorId));\n    }\n    function auditoriaOk(d) {\n      return d.keys().hasOnly(['quando','quem','perfil','acao','detalhe',\n          'sincronizado'])\n        && d.keys().hasAll(['quando','quem','acao'])\n        && d.quando is number && d.quando > 0\n        && strReq(d, 'quem', 1, 120) && strOk(d, 'perfil', 40)\n        && strReq(d, 'acao', 1, 120) && strOk(d, 'detalhe', 1000)\n        && boolOk(d, 'sincronizado');\n    }\n    function checkinOk(d) {\n      return d.keys().hasOnly(['ticketId','eventoId','codigo','comprador',\n          'tipo','porteiro','porteiroId','quando','resultado'])\n        && d.keys().hasAll(['ticketId','eventoId','codigo','comprador',\n          'tipo','porteiro','porteiroId','quando','resultado'])\n        && idOk(d.ticketId) && idOk(d.eventoId)\n        && d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')\n        && strReq(d, 'comprador', 1, 160)\n        && d.tipo in ['masculino','feminino','casal','cortesia']\n        && strReq(d, 'porteiro', 1, 120) && idOk(d.porteiroId)\n        && d.quando is number && d.quando > 0\n        && d.resultado in ['Liberado','Liberado (parcial)'];\n    }\n    function publicoOk(d) {\n      return d.keys().hasOnly(['codigo','comprador','tipo','status','entradas',\n          'eventoNome','inicio','local','observacoes','bilheteria',\n          'atualizadoEm','ingressoId','eventoId'])\n        && d.keys().hasAll(['codigo','comprador','tipo','status','entradas',\n          'eventoNome','atualizadoEm'])\n        && d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')\n        && strReq(d, 'comprador', 1, 160)\n        && d.tipo in ['masculino','feminino','casal','cortesia']\n        && d.status in ['ativo','parcial','utilizado','cancelado']\n        && d.entradas is int && d.entradas >= 0 && d.entradas <= 2\n        && strOk(d, 'eventoNome', 160) && strOk(d, 'inicio', 40)\n        && strOk(d, 'local', 240) && strOk(d, 'observacoes', 1000)\n        && strOk(d, 'bilheteria', 120)\n        && d.atualizadoEm is number && d.atualizadoEm > 0\n        && (!('ingressoId' in d) || idOk(d.ingressoId))\n        && (!('eventoId' in d) || idOk(d.eventoId));\n    }\n\n    // ---------- ingresso: esquema, preco, comissao, estoque ----------\n    function ingressoChaves() {\n      return ['codigo','token','eventoId','loteId','tipo','comprador',\n        'whatsapp','email','cpf','clienteId','valor','pagamento',\n        'vendedorId','vendedorNome','entradas','cancelado','status',\n        'checkins','criadoEm','comissaoTipo','comissaoTaxa','comissaoValor',\n        'comissaoPaga','comissaoPagaEm','comissaoPagaPor','canceladoEm',\n        'canceladoPor','canceladoPorId','motivoCancelamento',\n        'ultimoCheckinEm'];\n    }\n    function ingressoTiposOk(d) {\n      return d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')\n        && d.token is string && d.token.matches('^[a-f0-9]{36}$')\n        && idOk(d.eventoId) && idOk(d.loteId)\n        && d.tipo in ['masculino','feminino','casal','cortesia']\n        && strReq(d, 'comprador', 1, 160) && whatsOk(d.whatsapp)\n        && emailOk(d.email) && cpfOk(d.cpf)\n        && d.clienteId is string && d.clienteId.size() <= 80\n        && d.valor is number && d.valor >= 0 && d.valor <= 100000\n        && d.pagamento in ['pix','dinheiro','cartao','cortesia']\n        && idOk(d.vendedorId) && strReq(d, 'vendedorNome', 1, 120)\n        && d.entradas is int && d.entradas >= 0 && d.entradas <= 2\n        && d.cancelado is bool\n        && d.status in ['ativo','parcial','utilizado','cancelado']\n        && d.checkins is list && d.checkins.size() <= 2\n        && d.criadoEm is number && d.criadoEm > 0\n        && d.comissaoTipo in ['sem','percentual','fixo']\n        && d.comissaoTaxa is number && d.comissaoTaxa >= 0\n        && d.comissaoTaxa <= 100000\n        && d.comissaoValor is number && d.comissaoValor >= 0\n        && d.comissaoValor <= 100000\n        && d.comissaoPaga is bool\n        && (d.comissaoPagaEm == null || d.comissaoPagaEm is number)\n        && d.comissaoPagaPor is string && d.comissaoPagaPor.size() <= 120\n        && ((d.tipo != 'cortesia' && d.pagamento != 'cortesia')\n            || (d.valor == 0 && d.comissaoValor == 0\n                && d.comissaoTipo == 'sem' && d.comissaoTaxa == 0));\n    }\n    function loteExiste(id) {\n      return exists(/databases/$(database)/documents/lotes/$(id));\n    }\n    function lote(id) {\n      return get(/databases/$(database)/documents/lotes/$(id)).data;\n    }\n    function loteDepois(id) {\n      return getAfter(/databases/$(database)/documents/lotes/$(id)).data;\n    }\n    function eventoExiste(id) {\n      return exists(/databases/$(database)/documents/eventos/$(id));\n    }\n    function evento(id) {\n      return get(/databases/$(database)/documents/eventos/$(id)).data;\n    }\n    function configGeral() {\n      return exists(/databases/$(database)/documents/configuracoes/geral)\n        ? get(/databases/$(database)/documents/configuracoes/geral).data\n        : {};\n    }\n    function precoTipo(l, tipo) {\n      return tipo == 'masculino' ? l.get('preco_masculino', -1)\n        : tipo == 'feminino' ? l.get('preco_feminino', -1)\n        : tipo == 'casal' ? l.get('preco_casal', -1) : 0;\n    }\n    function qtdTipo(l, tipo) {\n      return tipo == 'masculino' ? l.get('qtd_masculino', 0)\n        : tipo == 'feminino' ? l.get('qtd_feminino', 0)\n        : tipo == 'casal' ? l.get('qtd_casal', 0)\n        : l.get('qtd_cortesia', 0);\n    }\n    function vendidosTipo(l, tipo) {\n      return tipo == 'masculino' ? l.get('vendidos_masculino', 0)\n        : tipo == 'feminino' ? l.get('vendidos_feminino', 0)\n        : tipo == 'casal' ? l.get('vendidos_casal', 0)\n        : l.get('vendidos_cortesia', 0);\n    }\n    function clamp(v, min, max) { return v < min ? min : v > max ? max : v; }\n    function semComissao() {\n      return configGeral().get('comissaoAtiva', false) != true\n        || me().get('perfil', '') == 'porteiro'\n        || (me().get('perfil', '') == 'administrador'\n            && configGeral().get('comissaoAdmin', false) != true)\n        || me().get('comissaoModo', 'padrao') == 'sem';\n    }\n    function comissaoTipoEsperado() {\n      return semComissao() ? 'sem'\n        : me().get('comissaoModo', 'padrao') == 'percentual' ? 'percentual'\n        : me().get('comissaoModo', 'padrao') == 'fixo' ? 'fixo'\n        : configGeral().get('comissaoTipo', 'percentual') == 'fixo'\n          ? 'fixo' : 'percentual';\n    }\n    function comissaoTaxaEsperada() {\n      return semComissao() ? 0\n        : me().get('comissaoModo', 'padrao') == 'percentual'\n          ? clamp(me().get('comissaoValor', 0), 0, 100)\n        : me().get('comissaoModo', 'padrao') == 'fixo'\n          ? clamp(me().get('comissaoValor', 0), 0, 100000)\n        : configGeral().get('comissaoTipo', 'percentual') == 'fixo'\n          ? clamp(configGeral().get('comissaoValorPadrao', 0), 0, 100000)\n          : clamp(configGeral().get('comissaoValorPadrao', 0), 0, 100);\n    }\n    function perto(a, b, tol) { return a - b <= tol && b - a <= tol; }\n    function comissaoOk(d) {\n      return d.comissaoTipo == comissaoTipoEsperado()\n        && perto(d.comissaoTaxa, comissaoTaxaEsperada(), 0.001)\n        && perto(d.comissaoValor,\n             comissaoTipoEsperado() == 'sem' ? 0\n               : comissaoTipoEsperado() == 'percentual'\n                 ? d.valor * comissaoTaxaEsperada() / 100\n                 : comissaoTaxaEsperada(), 0.011)\n        && d.comissaoPaga == false && d.comissaoPagaEm == null\n        && d.comissaoPagaPor == '';\n    }\n    // Venda nova (web/Android, inclusive versoes antigas): preco igual ao\n    // do lote, comissao igual a regra do perfil/configuracao, evento com\n    // vendas abertas, lote ativo e baixa de estoque na mesma transacao\n    // (delta de 1 a 20, sem passar da quantidade, outros tipos intactos).\n    function vendaOk(d, id) {\n      return (isAdmin() || perm('vender'))\n        && id.matches('^ing_[A-Za-z0-9]+$')\n        && d.keys().hasOnly(['codigo','token','eventoId','loteId','tipo',\n          'comprador','whatsapp','email','cpf','clienteId','valor',\n          'pagamento','vendedorId','vendedorNome','entradas','cancelado',\n          'status','checkins','criadoEm','comissaoTipo','comissaoTaxa',\n          'comissaoValor','comissaoPaga','comissaoPagaEm','comissaoPagaPor'])\n        && d.keys().hasAll(['codigo','token','eventoId','loteId','tipo',\n          'comprador','whatsapp','email','cpf','clienteId','valor',\n          'pagamento','vendedorId','vendedorNome','entradas','cancelado',\n          'status','checkins','criadoEm','comissaoTipo','comissaoTaxa',\n          'comissaoValor','comissaoPaga','comissaoPagaEm','comissaoPagaPor'])\n        && ingressoTiposOk(d)\n        && (d.tipo == 'cortesia') == (d.pagamento == 'cortesia')\n        && (d.tipo != 'cortesia' || isAdmin())\n        && d.vendedorId == request.auth.uid\n        && d.vendedorNome == me().get('nome', '')\n        && d.entradas == 0 && d.cancelado == false && d.status == 'ativo'\n        && d.checkins.size() == 0 && pertoDeAgora(d.criadoEm)\n        && eventoExiste(d.eventoId)\n        && evento(d.eventoId).get('status', '') == 'abertas'\n        && loteExiste(d.loteId)\n        && lote(d.loteId).get('eventoId', '') == d.eventoId\n        && lote(d.loteId).get('ativo', false) == true\n        && perto(d.valor, precoTipo(lote(d.loteId), d.tipo), 0.001)\n        && comissaoOk(d)\n        && vendidosTipo(loteDepois(d.loteId), d.tipo)\n             - vendidosTipo(lote(d.loteId), d.tipo) >= 1\n        && vendidosTipo(loteDepois(d.loteId), d.tipo)\n             - vendidosTipo(lote(d.loteId), d.tipo) <= 20\n        && vendidosTipo(loteDepois(d.loteId), d.tipo)\n             <= qtdTipo(lote(d.loteId), d.tipo)\n        && (d.tipo == 'masculino'\n            || vendidosTipo(loteDepois(d.loteId), 'masculino')\n               == vendidosTipo(lote(d.loteId), 'masculino'))\n        && (d.tipo == 'feminino'\n            || vendidosTipo(loteDepois(d.loteId), 'feminino')\n               == vendidosTipo(lote(d.loteId), 'feminino'))\n        && (d.tipo == 'casal'\n            || vendidosTipo(loteDepois(d.loteId), 'casal')\n               == vendidosTipo(lote(d.loteId), 'casal'))\n        && (d.tipo == 'cortesia'\n            || vendidosTipo(loteDepois(d.loteId), 'cortesia')\n               == vendidosTipo(lote(d.loteId), 'cortesia'));\n    }\n    // Migracao do historico local pelo administrador: ingresso antigo ou\n    // vendido por outro operador. Esquema continua fechado e cortesia\n    // continua com valor/comissao zero.\n    function migracaoIngressoOk(d) {\n      return isAdmin()\n        && d.keys().hasOnly(ingressoChaves())\n        && d.keys().hasAll(['codigo','token','eventoId','loteId','tipo',\n          'comprador','whatsapp','email','cpf','valor','pagamento',\n          'vendedorId','vendedorNome','entradas','cancelado','status',\n          'checkins','criadoEm'])\n        && d.codigo is string && d.codigo.size() <= 30\n        && d.token is string && d.token.size() >= 16 && d.token.size() <= 80\n        && idOk(d.eventoId) && idOk(d.loteId)\n        && d.tipo in ['masculino','feminino','casal','cortesia']\n        && strReq(d, 'comprador', 1, 160) && whatsOk(d.whatsapp)\n        && emailOk(d.email)\n        && d.cpf is string && d.cpf.size() <= 14\n        && strOk(d, 'clienteId', 80)\n        && d.valor is number && d.valor >= 0 && d.valor <= 100000\n        && d.pagamento in ['pix','dinheiro','cartao','cortesia']\n        && idOk(d.vendedorId) && strReq(d, 'vendedorNome', 1, 120)\n        && d.entradas is int && d.entradas >= 0 && d.entradas <= 2\n        && d.cancelado is bool\n        && d.status in ['ativo','parcial','utilizado','cancelado']\n        && d.checkins is list && d.checkins.size() <= 2\n        && d.criadoEm is number && d.criadoEm > 0\n        && (!('comissaoTipo' in d)\n            || d.comissaoTipo in ['sem','percentual','fixo'])\n        && numOk(d, 'comissaoTaxa', 0, 100000)\n        && numOk(d, 'comissaoValor', 0, 100000)\n        && boolOk(d, 'comissaoPaga')\n        && (!('comissaoPagaEm' in d) || d.comissaoPagaEm == null\n            || d.comissaoPagaEm is number)\n        && strOk(d, 'comissaoPagaPor', 120)\n        && numOk(d, 'canceladoEm', 0, 4102444800000)\n        && strOk(d, 'canceladoPor', 120) && strOk(d, 'canceladoPorId', 80)\n        && strOk(d, 'motivoCancelamento', 300)\n        && numOk(d, 'ultimoCheckinEm', 0, 4102444800000)\n        && ((d.tipo != 'cortesia' && d.pagamento != 'cortesia')\n            || (d.valor == 0 && d.get('comissaoValor', 0) == 0));\n    }\n\n    // ---------- operadores ----------\n    // Quem gerencia usuarios sem ser administrador nao cria/edita\n    // administrador, nao edita a si mesmo, nao concede permissao sensivel\n    // que nao tem e nao altera comissao de ninguem.\n    function concessaoOk(nova, antiga, nome) {\n      return nova.get(nome, false) != true\n        || antiga.get(nome, false) == true\n        || me().get('permissoes', {}).get(nome, false) == true;\n    }\n    function gerenteOk(novo, antigo) {\n      return perm('gerenciarUsuarios')\n        && novo.perfil != 'administrador'\n        && antigo.get('perfil', '') != 'administrador'\n        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),\n             'gerenciarUsuarios')\n        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),\n             'configuracoes')\n        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),\n             'comissoes')\n        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),\n             'cancelar')\n        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),\n             'reemitir')\n        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),\n             'editarPrecos')\n        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),\n             'cadastrarEventos');\n    }\n    match /usuarios/{uid} {\n      allow get: if signedIn() && (request.auth.uid == uid\n        || isAdmin() || perm('gerenciarUsuarios'));\n      allow list: if isAdmin() || perm('gerenciarUsuarios');\n      allow create: if perfilOk(request.resource.data)\n        && ((isAdmin())\n          || (gerenteOk(request.resource.data, {})\n              && request.resource.data.get('comissaoModo', 'padrao') == 'padrao'\n              && request.resource.data.get('comissaoValor', 0) == 0)\n          || (signedIn() && request.auth.uid == uid\n              && request.resource.data.perfil == 'administrador'\n              && request.resource.data.ativo == true\n              && (!hasBootstrap()\n                  || bootstrapAdminUid() == request.auth.uid)));\n      allow update: if perfilOk(request.resource.data)\n        && ((isAdmin()\n              // Ninguem se rebaixa/desativa nem rebaixa/desativa o\n              // administrador do bootstrap (nao travar o dono fora).\n              && (uid != request.auth.uid\n                  || (request.resource.data.perfil == resource.data.perfil\n                      && request.resource.data.ativo == resource.data.ativo))\n              && (uid != bootstrapAdminUid()\n                  || (request.resource.data.perfil == 'administrador'\n                      && request.resource.data.ativo == true)))\n          || (uid != request.auth.uid\n              && gerenteOk(request.resource.data, resource.data)\n              && request.resource.data.get('comissaoModo', 'padrao')\n                   == resource.data.get('comissaoModo', 'padrao')\n              && request.resource.data.get('comissaoValor', 0)\n                   == resource.data.get('comissaoValor', 0)\n              && request.resource.data.get('criadoEm', 0)\n                   == resource.data.get('criadoEm', 0)));\n      allow delete: if isAdmin() && uid != request.auth.uid\n        && uid != bootstrapAdminUid();\n    }\n\n    // ---------- configuracoes ----------\n    // Achado 4: antes qualquer conta Auth lia configuracoes/geral (chave\n    // Pix, EmailJS). Agora so perfil ativo; bootstrap continua publico\n    // (so guarda uid/data) para a tela de login e o primeiro cadastro.\n    match /configuracoes/{doc} {\n      allow get: if doc == 'bootstrap' || active();\n      allow list: if false;\n      allow create: if (doc == 'geral' && configOk(request.resource.data)\n            && (isAdmin() || perm('configuracoes')\n              // Primeiro administrador criando perfil+bootstrap+geral\n              // na mesma gravacao (Android): confere o estado final.\n              || (signedIn() && !hasBootstrap()\n                  && existsAfter(/databases/$(database)/documents/configuracoes/bootstrap)\n                  && getAfter(/databases/$(database)/documents/configuracoes/bootstrap)\n                       .data.get('adminUid', '') == request.auth.uid\n                  && existsAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid))\n                  && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid))\n                       .data.get('perfil', '') == 'administrador')))\n        || (doc == 'bootstrap' && signedIn()\n            && request.resource.data.keys().hasOnly(['adminUid','criadoEm'])\n            && request.resource.data.adminUid == request.auth.uid\n            && request.resource.data.criadoEm is number\n            && !hasBootstrap());\n      allow update: if (doc == 'geral' && configOk(request.resource.data)\n            && (isAdmin() || perm('configuracoes')))\n        || (doc == 'bootstrap' && isAdmin()\n            && request.resource.data.keys().hasOnly(['adminUid','criadoEm'])\n            && request.resource.data.adminUid == resource.data.adminUid);\n      allow delete: if false;\n    }\n\n    match /eventos/{id} {\n      allow read: if active();\n      allow create, update: if eventoOk(request.resource.data)\n        && (isAdmin() || perm('cadastrarEventos'));\n      allow delete: if isAdmin() || perm('cadastrarEventos');\n    }\n\n    match /lotes/{id} {\n      allow read: if active();\n      allow create: if loteOk(request.resource.data)\n        && (isAdmin()\n          || (perm('editarPrecos')\n              && request.resource.data.get('vendidos_masculino', 0) == 0\n              && request.resource.data.get('vendidos_feminino', 0) == 0\n              && request.resource.data.get('vendidos_casal', 0) == 0\n              && request.resource.data.get('vendidos_cortesia', 0) == 0));\n      allow update: if loteOk(request.resource.data)\n        && (isAdmin()\n          // Editar precos/quantidades nao mexe no contador de vendidos\n          // nem deixa a quantidade abaixo do ja vendido.\n          || (perm('editarPrecos')\n              && request.resource.data.get('vendidos_masculino', 0)\n                   == resource.data.get('vendidos_masculino', 0)\n              && request.resource.data.get('vendidos_feminino', 0)\n                   == resource.data.get('vendidos_feminino', 0)\n              && request.resource.data.get('vendidos_casal', 0)\n                   == resource.data.get('vendidos_casal', 0)\n              && request.resource.data.get('vendidos_cortesia', 0)\n                   == resource.data.get('vendidos_cortesia', 0)\n              && request.resource.data.qtd_masculino\n                   >= resource.data.get('vendidos_masculino', 0)\n              && request.resource.data.qtd_feminino\n                   >= resource.data.get('vendidos_feminino', 0)\n              && request.resource.data.qtd_casal\n                   >= resource.data.get('vendidos_casal', 0)\n              && request.resource.data.qtd_cortesia\n                   >= resource.data.get('vendidos_cortesia', 0))\n          // Baixa/devolucao de estoque da venda/cancelamento: um tipo\n          // pago por vez, delta limitado, dentro da quantidade.\n          || (request.resource.data.diff(resource.data).affectedKeys().size() == 1\n              && request.resource.data.diff(resource.data).affectedKeys()\n                   .hasAny(['vendidos_masculino','vendidos_feminino',\n                            'vendidos_casal'])\n              && ((perm('vender')\n                    && ((request.resource.data.get('vendidos_masculino', 0)\n                           - resource.data.get('vendidos_masculino', 0) >= 1\n                         && request.resource.data.get('vendidos_masculino', 0)\n                           - resource.data.get('vendidos_masculino', 0) <= 20\n                         && request.resource.data.get('vendidos_masculino', 0)\n                           <= resource.data.get('qtd_masculino', 0))\n                      || (request.resource.data.get('vendidos_feminino', 0)\n                           - resource.data.get('vendidos_feminino', 0) >= 1\n                         && request.resource.data.get('vendidos_feminino', 0)\n                           - resource.data.get('vendidos_feminino', 0) <= 20\n                         && request.resource.data.get('vendidos_feminino', 0)\n                           <= resource.data.get('qtd_feminino', 0))\n                      || (request.resource.data.get('vendidos_casal', 0)\n                           - resource.data.get('vendidos_casal', 0) >= 1\n                         && request.resource.data.get('vendidos_casal', 0)\n                           - resource.data.get('vendidos_casal', 0) <= 20\n                         && request.resource.data.get('vendidos_casal', 0)\n                           <= resource.data.get('qtd_casal', 0))))\n                || (perm('cancelar')\n                    && ((request.resource.data.get('vendidos_masculino', 0)\n                           - resource.data.get('vendidos_masculino', 0) == -1\n                         && request.resource.data.get('vendidos_masculino', 0) >= 0)\n                      || (request.resource.data.get('vendidos_feminino', 0)\n                           - resource.data.get('vendidos_feminino', 0) == -1\n                         && request.resource.data.get('vendidos_feminino', 0) >= 0)\n                      || (request.resource.data.get('vendidos_casal', 0)\n                           - resource.data.get('vendidos_casal', 0) == -1\n                         && request.resource.data.get('vendidos_casal', 0) >= 0))))));\n      allow delete: if isAdmin() || perm('editarPrecos');\n    }\n\n    match /ingressos/{id} {\n      allow get, list: if isAdmin() || perm('verTodasVendas')\n        || perm('checkin') || perm('buscarIngresso') || perm('comissoes')\n        || (perm('verPropriasVendas')\n            && resource.data.get('vendedorId', '') == request.auth.uid);\n      allow create: if vendaOk(request.resource.data, id)\n        || (migracaoIngressoOk(request.resource.data)\n            && (request.resource.data.vendedorId != request.auth.uid\n                || request.resource.data.criadoEm < agoraMs() - 604800000));\n      allow update: if request.resource.data.keys().hasOnly(ingressoChaves())\n        && ((isAdmin() && migracaoIngressoOk(request.resource.data))\n          // Cancelamento pelo vendedor: so o proprio, nao utilizado,\n          // com devolucao de 1 ao lote na mesma transacao.\n          || (perm('cancelar')\n              && resource.data.get('vendedorId', '') == request.auth.uid\n              && resource.data.get('tipo', '') != 'cortesia'\n              && resource.data.get('pagamento', '') != 'cortesia'\n              && resource.data.get('entradas', 0) == 0\n              && resource.data.get('cancelado', false) == false\n              && request.resource.data.diff(resource.data).affectedKeys()\n                   .hasOnly(['cancelado','status','canceladoEm',\n                     'canceladoPor','canceladoPorId','motivoCancelamento'])\n              && request.resource.data.cancelado == true\n              && request.resource.data.status == 'cancelado'\n              && request.resource.data.canceladoPorId == request.auth.uid\n              && request.resource.data.canceladoPor == me().get('nome', '')\n              && pertoDeAgora(request.resource.data.canceladoEm)\n              && strOk(request.resource.data, 'motivoCancelamento', 300)\n              && (!loteExiste(resource.data.loteId)\n                  || vendidosTipo(loteDepois(resource.data.loteId),\n                       resource.data.tipo)\n                     - vendidosTipo(lote(resource.data.loteId),\n                       resource.data.tipo) == -1))\n          // Reemissao: novo codigo/token, ingresso ativo e nao utilizado.\n          || (perm('reemitir')\n              && resource.data.get('tipo', '') != 'cortesia'\n              && resource.data.get('pagamento', '') != 'cortesia'\n              && resource.data.get('cancelado', false) == false\n              && resource.data.get('entradas', 0) == 0\n              && (resource.data.get('vendedorId', '') == request.auth.uid\n                  || perm('verTodasVendas'))\n              && request.resource.data.diff(resource.data).affectedKeys()\n                   .hasOnly(['codigo','token'])\n              && request.resource.data.codigo.matches('^BV-[A-Z0-9]{6,10}$')\n              && request.resource.data.token.matches('^[a-f0-9]{36}$')\n              && request.resource.data.codigo != resource.data.codigo\n              && request.resource.data.token != resource.data.token)\n          // Comissao paga/desfeita: so os campos do pagamento.\n          || (perm('comissoes')\n              && resource.data.get('tipo', '') != 'cortesia'\n              && resource.data.get('pagamento', '') != 'cortesia'\n              && resource.data.get('cancelado', false) == false\n              && resource.data.get('comissaoValor', 0) > 0\n              && request.resource.data.diff(resource.data).affectedKeys()\n                   .hasOnly(['comissaoPaga','comissaoPagaEm','comissaoPagaPor'])\n              && ((request.resource.data.comissaoPaga == true\n                    && pertoDeAgora(request.resource.data.comissaoPagaEm)\n                    && request.resource.data.comissaoPagaPor\n                         == me().get('nome', ''))\n                || (request.resource.data.comissaoPaga == false\n                    && request.resource.data.comissaoPagaEm == null\n                    && request.resource.data.comissaoPagaPor == '')))\n          // Check-in da portaria: entradas sobem 1 ou 2 (casal), status\n          // coerente e registro novo no historico do ingresso.\n          || (perm('checkin')\n              && resource.data.get('cancelado', false) == false\n              && request.resource.data.diff(resource.data).affectedKeys()\n                   .hasOnly(['entradas','checkins','status','ultimoCheckinEm'])\n              && request.resource.data.entradas is int\n              && request.resource.data.entradas\n                   - resource.data.get('entradas', 0) >= 1\n              && request.resource.data.entradas\n                   - resource.data.get('entradas', 0) <= 2\n              && request.resource.data.entradas\n                   <= (resource.data.get('tipo', '') == 'casal' ? 2 : 1)\n              && request.resource.data.status\n                   == (request.resource.data.entradas\n                         >= (resource.data.get('tipo', '') == 'casal' ? 2 : 1)\n                       ? 'utilizado' : 'parcial')\n              && request.resource.data.checkins is list\n              && request.resource.data.checkins.size()\n                   == resource.data.get('checkins', []).size() + 1\n              && pertoDeAgora(request.resource.data.ultimoCheckinEm)));\n      allow delete: if isAdmin();\n    }\n\n    match /checkins/{id} {\n      allow read: if isAdmin() || perm('checkin') || perm('verContador')\n        || perm('relatorios') || perm('verTodasVendas');\n      allow create: if checkinOk(request.resource.data)\n        && (isAdmin()\n          || (perm('checkin')\n              && request.resource.data.porteiroId == request.auth.uid\n              && request.resource.data.porteiro == me().get('nome', '')\n              && pertoDeAgora(request.resource.data.quando)\n              && existsAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))\n              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))\n                   .data.get('codigo', '') == request.resource.data.codigo\n              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))\n                   .data.get('eventoId', '') == request.resource.data.eventoId\n              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))\n                   .data.get('status', '') in ['parcial','utilizado']));\n      allow update, delete: if isAdmin();\n    }\n\n    match /auditoria/{id} {\n      allow read: if isAdmin() || perm('relatorios');\n      allow create: if auditoriaOk(request.resource.data)\n        && (isAdmin()\n          || (active()\n              && request.resource.data.quem == me().get('nome', '')\n              && request.resource.data.quando >= agoraMs() - 2592000000\n              && request.resource.data.quando <= agoraMs() + 86400000));\n      allow update, delete: if isAdmin();\n    }\n\n    // Ingresso virtual publico: leitura so pelo token (id do documento),\n    // sem preco, pagamento ou dados sensiveis. Listar e proibido.\n    match /ingressosPublicos/{token} {\n      allow get: if true;\n      allow list: if false;\n      allow create: if publicoOk(request.resource.data)\n        && token.matches('^[a-f0-9]{36}$')\n        && (isAdmin()\n          || (perm('vender') && request.resource.data.tipo != 'cortesia'\n              && request.resource.data.status == 'ativo'\n              && request.resource.data.entradas == 0\n              && (!('ingressoId' in request.resource.data)\n                  || (existsAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))\n                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))\n                           .data.get('token', '') == token\n                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))\n                           .data.get('codigo', '')\n                         == request.resource.data.codigo\n                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))\n                           .data.get('vendedorId', '')\n                         == request.auth.uid)))\n          || (perm('reemitir') && request.resource.data.tipo != 'cortesia'\n              && request.resource.data.status == 'ativo'\n              && request.resource.data.entradas == 0\n              && 'ingressoId' in request.resource.data\n              && existsAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))\n              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))\n                   .data.get('token', '') == token\n              && (getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))\n                    .data.get('vendedorId', '') == request.auth.uid\n                  || perm('verTodasVendas')))\n          || (perm('checkin')\n              && request.resource.data.status in ['parcial','utilizado']));\n      allow update: if publicoOk(request.resource.data)\n        && (isAdmin()\n          || (perm('checkin')\n              && resource.data.get('status', '') != 'cancelado'\n              && request.resource.data.codigo == resource.data.codigo\n              && request.resource.data.comprador == resource.data.comprador\n              && request.resource.data.tipo == resource.data.tipo\n              && request.resource.data.entradas >= resource.data.entradas\n              && request.resource.data.status in ['parcial','utilizado'])\n          || ((perm('cancelar') || perm('reemitir'))\n              && resource.data.get('tipo', '') != 'cortesia'\n              && request.resource.data.codigo == resource.data.codigo\n              && request.resource.data.comprador == resource.data.comprador\n              && request.resource.data.tipo == resource.data.tipo\n              && request.resource.data.status == 'cancelado'\n              && request.resource.data.entradas == resource.data.entradas));\n      allow delete: if isAdmin()\n        || (perm('reemitir') && resource.data.get('tipo', '') != 'cortesia'\n            && (!('ingressoId' in resource.data)\n                || !existsAfter(/databases/$(database)/documents/ingressos/$(resource.data.ingressoId))\n                || getAfter(/databases/$(database)/documents/ingressos/$(resource.data.ingressoId))\n                     .data.get('token', '') != token));\n    }\n\n    match /clientes/{id} {\n      allow read: if isAdmin() || perm('clientes');\n      allow create: if clienteOk(request.resource.data)\n        && (isAdmin()\n          || (perm('clientes')\n              && request.resource.data.get('criadoPor', '')\n                   == me().get('nome', '')\n              && (!('criadoPorId' in request.resource.data)\n                  || request.resource.data.criadoPorId == ''\n                  || request.resource.data.criadoPorId\n                       == request.auth.uid)));\n      allow update: if clienteOk(request.resource.data)\n        && (isAdmin() || perm('clientes'))\n        && request.resource.data.get('criadoEm', 0)\n             == resource.data.get('criadoEm', 0)\n        && request.resource.data.get('criadoPor', '')\n             == resource.data.get('criadoPor', '')\n        && request.resource.data.get('criadoPorId', '')\n             == resource.data.get('criadoPorId', '');\n      allow delete: if isAdmin();\n    }\n\n    match /{documento=**} {\n      allow read, write: if false;\n    }\n  }\n}\n";
 }
 function copyRules(){
   var text=firestoreRules();

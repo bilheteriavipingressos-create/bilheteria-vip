@@ -1,0 +1,825 @@
+rules_version = '2';
+// Bilheteria VIP - regras de seguranca 2.3 (16/12/2026).
+// Cole em Firestore Database > Regras e toque em Publicar.
+// Correcoes da auditoria: configuracao so para perfil ativo; preco,
+// comissao, tipo, pagamento e baixa de estoque conferidos no banco;
+// promocoes de perfil travadas; esquemas de campos por colecao.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
+    }
+    function hasUser() {
+      return signedIn() && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));
+    }
+    function active() { return hasUser() && me().get('ativo', false) == true; }
+    function perm(p) {
+      return active() && me().get('permissoes', {}).get(p, false) == true;
+    }
+    function isAdmin() {
+      return active() && me().get('perfil', '') == 'administrador';
+    }
+    function bootstrap() {
+      return get(/databases/$(database)/documents/configuracoes/bootstrap).data;
+    }
+    function hasBootstrap() {
+      return exists(/databases/$(database)/documents/configuracoes/bootstrap);
+    }
+    function bootstrapAdminUid() {
+      return hasBootstrap() ? bootstrap().get('adminUid', '') : '';
+    }
+    function agoraMs() { return request.time.toMillis(); }
+    function pertoDeAgora(v) {
+      return v is number && v >= agoraMs() - 604800000 && v <= agoraMs() + 86400000;
+    }
+
+    // ---------- validadores genericos ----------
+    function strOk(d, k, max) {
+      return !(k in d) || (d[k] is string && d[k].size() <= max);
+    }
+    function strReq(d, k, min, max) {
+      return k in d && d[k] is string && d[k].size() >= min && d[k].size() <= max;
+    }
+    function boolOk(d, k) { return !(k in d) || d[k] is bool; }
+    function numOk(d, k, min, max) {
+      return !(k in d) || (d[k] is number && d[k] >= min && d[k] <= max);
+    }
+    function intOk(d, k, min, max) {
+      return !(k in d) || (d[k] is int && d[k] >= min && d[k] <= max);
+    }
+    function idOk(v) {
+      return v is string && v.matches('^[A-Za-z0-9_-]{1,80}$');
+    }
+    function emailOk(v) {
+      return v is string && v.size() <= 160
+        && (v == '' || v.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$'));
+    }
+    function whatsOk(v) {
+      return v is string && v.matches('^[+0-9 ()-]{10,20}$');
+    }
+    function cpfOk(v) {
+      return v is string && (v == '' || v.matches('^[0-9]{11}$'));
+    }
+    // Foto: so imagem embutida (JPEG/PNG/WebP re-codificada) ou URL
+    // http/https. Os aplicativos nao exibem foto http (so https/data).
+    function imagemOk(v) {
+      return v is string && v.size() <= 1000000
+        && (v == ''
+          || v.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+          || v.matches('^https://[^ ]+$')
+          || v.matches('^http://[^ ]+$'));
+    }
+    function permsOk(p) {
+      return p is map
+        && p.keys().hasOnly(['vender','reenviar','cancelar','reemitir',
+          'verPropriasVendas','verTodasVendas','verEventos','cadastrarEventos',
+          'editarPrecos','checkin','buscarIngresso','verContador','relatorios',
+          'comissoes','gerenciarUsuarios','clientes','configuracoes'])
+        && (!('vender' in p) || p.vender is bool)
+        && (!('reenviar' in p) || p.reenviar is bool)
+        && (!('cancelar' in p) || p.cancelar is bool)
+        && (!('reemitir' in p) || p.reemitir is bool)
+        && (!('verPropriasVendas' in p) || p.verPropriasVendas is bool)
+        && (!('verTodasVendas' in p) || p.verTodasVendas is bool)
+        && (!('verEventos' in p) || p.verEventos is bool)
+        && (!('cadastrarEventos' in p) || p.cadastrarEventos is bool)
+        && (!('editarPrecos' in p) || p.editarPrecos is bool)
+        && (!('checkin' in p) || p.checkin is bool)
+        && (!('buscarIngresso' in p) || p.buscarIngresso is bool)
+        && (!('verContador' in p) || p.verContador is bool)
+        && (!('relatorios' in p) || p.relatorios is bool)
+        && (!('comissoes' in p) || p.comissoes is bool)
+        && (!('gerenciarUsuarios' in p) || p.gerenciarUsuarios is bool)
+        && (!('clientes' in p) || p.clientes is bool)
+        && (!('configuracoes' in p) || p.configuracoes is bool);
+    }
+    function perfilOk(d) {
+      return d.keys().hasOnly(['nome','email','whatsapp','perfil','ativo',
+          'permissoes','comissaoModo','comissaoValor','criadoEm'])
+        && d.keys().hasAll(['nome','email','perfil','ativo','permissoes'])
+        && strReq(d, 'nome', 1, 120)
+        && emailOk(d.email) && d.email != ''
+        && strOk(d, 'whatsapp', 20)
+        && d.perfil in ['administrador','vendedor','porteiro']
+        && d.ativo is bool
+        && permsOk(d.permissoes)
+        && (!('comissaoModo' in d)
+            || d.comissaoModo in ['padrao','percentual','fixo','sem'])
+        && numOk(d, 'comissaoValor', 0, 10000)
+        && (d.get('comissaoModo', 'padrao') != 'percentual'
+            || d.get('comissaoValor', 0) <= 100)
+        && numOk(d, 'criadoEm', 0, 4102444800000);
+    }
+    function configOk(d) {
+      return d.keys().hasOnly(['nome','logo','whatsappOficial','email',
+          'instagram','site','urlPublica','chavePix','nomeRecebedorPix',
+          'cidadePix','msgWhatsapp','msgEmailAssunto','msgDivulgacao',
+          'msgEmail','emailProvedor','emailRemetente','emailServicoId',
+          'emailTemplateId','emailChavePublica','appCheckSiteKey',
+          'emailObrigatorio','cpfObrigatorio','cortesiaSomenteAdmin',
+          'casalEntradasSeparadas','portariaSom','portariaVibrar',
+          'buscaManual','comissaoAtiva','comissaoTipo','comissaoValorPadrao',
+          'comissaoCortesia','comissaoAdmin','tema','corPrincipal',
+          'designLimpo','designProtech','firebaseAtivo'])
+        && strReq(d, 'nome', 1, 120)
+        && (!('logo' in d) || imagemOk(d.logo))
+        && strOk(d, 'whatsappOficial', 40) && strOk(d, 'email', 160)
+        && strOk(d, 'instagram', 80) && strOk(d, 'site', 300)
+        && strOk(d, 'urlPublica', 300)
+        && (!('site' in d) || d.site == ''
+            || d.site.matches('^https?://[^ ]+$'))
+        && (!('urlPublica' in d) || d.urlPublica == ''
+            || d.urlPublica.matches('^https?://[^ ]+$'))
+        && strOk(d, 'chavePix', 140)
+        && (!('chavePix' in d) || d.chavePix.matches('^[^ ]*$'))
+        && strOk(d, 'nomeRecebedorPix', 80) && strOk(d, 'cidadePix', 80)
+        && strOk(d, 'msgWhatsapp', 2000) && strOk(d, 'msgEmailAssunto', 300)
+        && strOk(d, 'msgDivulgacao', 2000) && strOk(d, 'msgEmail', 4000)
+        && (!('emailProvedor' in d) || d.emailProvedor in ['mailto','emailjs'])
+        && strOk(d, 'emailRemetente', 160) && strOk(d, 'emailServicoId', 120)
+        && strOk(d, 'emailTemplateId', 120) && strOk(d, 'emailChavePublica', 200)
+        && strOk(d, 'appCheckSiteKey', 200)
+        && boolOk(d, 'emailObrigatorio') && boolOk(d, 'cpfObrigatorio')
+        && boolOk(d, 'casalEntradasSeparadas') && boolOk(d, 'portariaSom')
+        && boolOk(d, 'portariaVibrar') && boolOk(d, 'buscaManual')
+        && boolOk(d, 'comissaoAtiva') && boolOk(d, 'comissaoAdmin')
+        && boolOk(d, 'designLimpo') && boolOk(d, 'designProtech')
+        && boolOk(d, 'firebaseAtivo')
+        // Regras fixas do sistema: cortesia so do administrador e sem comissao.
+        && d.get('cortesiaSomenteAdmin', true) == true
+        && d.get('comissaoCortesia', false) == false
+        && (!('comissaoTipo' in d) || d.comissaoTipo in ['percentual','fixo'])
+        && numOk(d, 'comissaoValorPadrao', 0, 10000)
+        && (d.get('comissaoTipo', 'percentual') != 'percentual'
+            || d.get('comissaoValorPadrao', 0) <= 100)
+        && (!('tema' in d) || d.tema in ['claro','escuro'])
+        && (!('corPrincipal' in d)
+            || d.corPrincipal.matches('^#[0-9A-Fa-f]{6}$'));
+    }
+    function eventoOk(d) {
+      return d.keys().hasOnly(['nome','inicio','fim','local','descricao',
+          'observacoes','status','imagem','criadoEm'])
+        && d.keys().hasAll(['nome','inicio','status'])
+        && strReq(d, 'nome', 1, 160) && strReq(d, 'inicio', 1, 40)
+        && strOk(d, 'fim', 40) && strOk(d, 'local', 240)
+        && strOk(d, 'descricao', 2000) && strOk(d, 'observacoes', 1000)
+        && d.status in ['rascunho','abertas','encerradas','encerrado','cancelado']
+        && (!('imagem' in d) || imagemOk(d.imagem))
+        && numOk(d, 'criadoEm', 0, 4102444800000);
+    }
+    function loteOk(d) {
+      return d.keys().hasOnly(['eventoId','nome','ativo',
+          'preco_masculino','qtd_masculino','vendidos_masculino',
+          'preco_feminino','qtd_feminino','vendidos_feminino',
+          'preco_casal','qtd_casal','vendidos_casal',
+          'preco_cortesia','qtd_cortesia','vendidos_cortesia'])
+        && d.keys().hasAll(['eventoId','nome','ativo',
+          'preco_masculino','qtd_masculino','preco_feminino','qtd_feminino',
+          'preco_casal','qtd_casal','preco_cortesia','qtd_cortesia'])
+        && idOk(d.eventoId) && strReq(d, 'nome', 1, 120) && d.ativo is bool
+        && numOk(d, 'preco_masculino', 0, 100000)
+        && numOk(d, 'preco_feminino', 0, 100000)
+        && numOk(d, 'preco_casal', 0, 100000)
+        && d.preco_cortesia == 0
+        && intOk(d, 'qtd_masculino', 0, 100000)
+        && intOk(d, 'qtd_feminino', 0, 100000)
+        && intOk(d, 'qtd_casal', 0, 100000)
+        && intOk(d, 'qtd_cortesia', 0, 100000)
+        && intOk(d, 'vendidos_masculino', 0, 100000)
+        && intOk(d, 'vendidos_feminino', 0, 100000)
+        && intOk(d, 'vendidos_casal', 0, 100000)
+        && intOk(d, 'vendidos_cortesia', 0, 100000);
+    }
+    function clienteOk(d) {
+      return d.keys().hasOnly(['nome','whatsapp','email','cpf','nascimento',
+          'cidade','observacoes','autorizaDivulgacao','criadoEm',
+          'atualizadoEm','criadoPor','criadoPorId'])
+        && d.keys().hasAll(['nome','whatsapp'])
+        && strReq(d, 'nome', 1, 160) && whatsOk(d.whatsapp)
+        && (!('email' in d) || emailOk(d.email))
+        && (!('cpf' in d) || cpfOk(d.cpf))
+        && strOk(d, 'nascimento', 10) && strOk(d, 'cidade', 120)
+        && strOk(d, 'observacoes', 1000)
+        && boolOk(d, 'autorizaDivulgacao')
+        && numOk(d, 'criadoEm', 0, 4102444800000)
+        && numOk(d, 'atualizadoEm', 0, 4102444800000)
+        && strOk(d, 'criadoPor', 120)
+        && (!('criadoPorId' in d) || d.criadoPorId == ''
+            || idOk(d.criadoPorId));
+    }
+    function auditoriaOk(d) {
+      return d.keys().hasOnly(['quando','quem','perfil','acao','detalhe',
+          'sincronizado'])
+        && d.keys().hasAll(['quando','quem','acao'])
+        && d.quando is number && d.quando > 0
+        && strReq(d, 'quem', 1, 120) && strOk(d, 'perfil', 40)
+        && strReq(d, 'acao', 1, 120) && strOk(d, 'detalhe', 1000)
+        && boolOk(d, 'sincronizado');
+    }
+    function checkinOk(d) {
+      return d.keys().hasOnly(['ticketId','eventoId','codigo','comprador',
+          'tipo','porteiro','porteiroId','quando','resultado'])
+        && d.keys().hasAll(['ticketId','eventoId','codigo','comprador',
+          'tipo','porteiro','porteiroId','quando','resultado'])
+        && idOk(d.ticketId) && idOk(d.eventoId)
+        && d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')
+        && strReq(d, 'comprador', 1, 160)
+        && d.tipo in ['masculino','feminino','casal','cortesia']
+        && strReq(d, 'porteiro', 1, 120) && idOk(d.porteiroId)
+        && d.quando is number && d.quando > 0
+        && d.resultado in ['Liberado','Liberado (parcial)'];
+    }
+    function publicoOk(d) {
+      return d.keys().hasOnly(['codigo','comprador','tipo','status','entradas',
+          'eventoNome','inicio','local','observacoes','bilheteria',
+          'atualizadoEm','ingressoId','eventoId'])
+        && d.keys().hasAll(['codigo','comprador','tipo','status','entradas',
+          'eventoNome','atualizadoEm'])
+        && d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')
+        && strReq(d, 'comprador', 1, 160)
+        && d.tipo in ['masculino','feminino','casal','cortesia']
+        && d.status in ['ativo','parcial','utilizado','cancelado']
+        && d.entradas is int && d.entradas >= 0 && d.entradas <= 2
+        && strOk(d, 'eventoNome', 160) && strOk(d, 'inicio', 40)
+        && strOk(d, 'local', 240) && strOk(d, 'observacoes', 1000)
+        && strOk(d, 'bilheteria', 120)
+        && d.atualizadoEm is number && d.atualizadoEm > 0
+        && (!('ingressoId' in d) || idOk(d.ingressoId))
+        && (!('eventoId' in d) || idOk(d.eventoId));
+    }
+
+    // ---------- ingresso: esquema, preco, comissao, estoque ----------
+    function ingressoChaves() {
+      return ['codigo','token','eventoId','loteId','tipo','comprador',
+        'whatsapp','email','cpf','clienteId','valor','pagamento',
+        'vendedorId','vendedorNome','entradas','cancelado','status',
+        'checkins','criadoEm','comissaoTipo','comissaoTaxa','comissaoValor',
+        'comissaoPaga','comissaoPagaEm','comissaoPagaPor','canceladoEm',
+        'canceladoPor','canceladoPorId','motivoCancelamento',
+        'ultimoCheckinEm'];
+    }
+    function ingressoTiposOk(d) {
+      return d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')
+        && d.token is string && d.token.matches('^[a-f0-9]{36}$')
+        && idOk(d.eventoId) && idOk(d.loteId)
+        && d.tipo in ['masculino','feminino','casal','cortesia']
+        && strReq(d, 'comprador', 1, 160) && whatsOk(d.whatsapp)
+        && emailOk(d.email) && cpfOk(d.cpf)
+        && d.clienteId is string && d.clienteId.size() <= 80
+        && d.valor is number && d.valor >= 0 && d.valor <= 100000
+        && d.pagamento in ['pix','dinheiro','cartao','cortesia']
+        && idOk(d.vendedorId) && strReq(d, 'vendedorNome', 1, 120)
+        && d.entradas is int && d.entradas >= 0 && d.entradas <= 2
+        && d.cancelado is bool
+        && d.status in ['ativo','parcial','utilizado','cancelado']
+        && d.checkins is list && d.checkins.size() <= 2
+        && d.criadoEm is number && d.criadoEm > 0
+        && d.comissaoTipo in ['sem','percentual','fixo']
+        && d.comissaoTaxa is number && d.comissaoTaxa >= 0
+        && d.comissaoTaxa <= 100000
+        && d.comissaoValor is number && d.comissaoValor >= 0
+        && d.comissaoValor <= 100000
+        && d.comissaoPaga is bool
+        && (d.comissaoPagaEm == null || d.comissaoPagaEm is number)
+        && d.comissaoPagaPor is string && d.comissaoPagaPor.size() <= 120
+        && ((d.tipo != 'cortesia' && d.pagamento != 'cortesia')
+            || (d.valor == 0 && d.comissaoValor == 0
+                && d.comissaoTipo == 'sem' && d.comissaoTaxa == 0));
+    }
+    function loteExiste(id) {
+      return exists(/databases/$(database)/documents/lotes/$(id));
+    }
+    function lote(id) {
+      return get(/databases/$(database)/documents/lotes/$(id)).data;
+    }
+    function loteDepois(id) {
+      return getAfter(/databases/$(database)/documents/lotes/$(id)).data;
+    }
+    function eventoExiste(id) {
+      return exists(/databases/$(database)/documents/eventos/$(id));
+    }
+    function evento(id) {
+      return get(/databases/$(database)/documents/eventos/$(id)).data;
+    }
+    function configGeral() {
+      return exists(/databases/$(database)/documents/configuracoes/geral)
+        ? get(/databases/$(database)/documents/configuracoes/geral).data
+        : {};
+    }
+    function precoTipo(l, tipo) {
+      return tipo == 'masculino' ? l.get('preco_masculino', -1)
+        : tipo == 'feminino' ? l.get('preco_feminino', -1)
+        : tipo == 'casal' ? l.get('preco_casal', -1) : 0;
+    }
+    function qtdTipo(l, tipo) {
+      return tipo == 'masculino' ? l.get('qtd_masculino', 0)
+        : tipo == 'feminino' ? l.get('qtd_feminino', 0)
+        : tipo == 'casal' ? l.get('qtd_casal', 0)
+        : l.get('qtd_cortesia', 0);
+    }
+    function vendidosTipo(l, tipo) {
+      return tipo == 'masculino' ? l.get('vendidos_masculino', 0)
+        : tipo == 'feminino' ? l.get('vendidos_feminino', 0)
+        : tipo == 'casal' ? l.get('vendidos_casal', 0)
+        : l.get('vendidos_cortesia', 0);
+    }
+    function clamp(v, min, max) { return v < min ? min : v > max ? max : v; }
+    function semComissao() {
+      return configGeral().get('comissaoAtiva', false) != true
+        || me().get('perfil', '') == 'porteiro'
+        || (me().get('perfil', '') == 'administrador'
+            && configGeral().get('comissaoAdmin', false) != true)
+        || me().get('comissaoModo', 'padrao') == 'sem';
+    }
+    function comissaoTipoEsperado() {
+      return semComissao() ? 'sem'
+        : me().get('comissaoModo', 'padrao') == 'percentual' ? 'percentual'
+        : me().get('comissaoModo', 'padrao') == 'fixo' ? 'fixo'
+        : configGeral().get('comissaoTipo', 'percentual') == 'fixo'
+          ? 'fixo' : 'percentual';
+    }
+    function comissaoTaxaEsperada() {
+      return semComissao() ? 0
+        : me().get('comissaoModo', 'padrao') == 'percentual'
+          ? clamp(me().get('comissaoValor', 0), 0, 100)
+        : me().get('comissaoModo', 'padrao') == 'fixo'
+          ? clamp(me().get('comissaoValor', 0), 0, 100000)
+        : configGeral().get('comissaoTipo', 'percentual') == 'fixo'
+          ? clamp(configGeral().get('comissaoValorPadrao', 0), 0, 100000)
+          : clamp(configGeral().get('comissaoValorPadrao', 0), 0, 100);
+    }
+    function perto(a, b, tol) { return a - b <= tol && b - a <= tol; }
+    function comissaoOk(d) {
+      return d.comissaoTipo == comissaoTipoEsperado()
+        && perto(d.comissaoTaxa, comissaoTaxaEsperada(), 0.001)
+        && perto(d.comissaoValor,
+             comissaoTipoEsperado() == 'sem' ? 0
+               : comissaoTipoEsperado() == 'percentual'
+                 ? d.valor * comissaoTaxaEsperada() / 100
+                 : comissaoTaxaEsperada(), 0.011)
+        && d.comissaoPaga == false && d.comissaoPagaEm == null
+        && d.comissaoPagaPor == '';
+    }
+    // Venda nova (web/Android, inclusive versoes antigas): preco igual ao
+    // do lote, comissao igual a regra do perfil/configuracao, evento com
+    // vendas abertas, lote ativo e baixa de estoque na mesma transacao
+    // (delta de 1 a 20, sem passar da quantidade, outros tipos intactos).
+    function vendaOk(d, id) {
+      return (isAdmin() || perm('vender'))
+        && id.matches('^ing_[A-Za-z0-9]+$')
+        && d.keys().hasOnly(['codigo','token','eventoId','loteId','tipo',
+          'comprador','whatsapp','email','cpf','clienteId','valor',
+          'pagamento','vendedorId','vendedorNome','entradas','cancelado',
+          'status','checkins','criadoEm','comissaoTipo','comissaoTaxa',
+          'comissaoValor','comissaoPaga','comissaoPagaEm','comissaoPagaPor'])
+        && d.keys().hasAll(['codigo','token','eventoId','loteId','tipo',
+          'comprador','whatsapp','email','cpf','clienteId','valor',
+          'pagamento','vendedorId','vendedorNome','entradas','cancelado',
+          'status','checkins','criadoEm','comissaoTipo','comissaoTaxa',
+          'comissaoValor','comissaoPaga','comissaoPagaEm','comissaoPagaPor'])
+        && ingressoTiposOk(d)
+        && (d.tipo == 'cortesia') == (d.pagamento == 'cortesia')
+        && (d.tipo != 'cortesia' || isAdmin())
+        && d.vendedorId == request.auth.uid
+        && d.vendedorNome == me().get('nome', '')
+        && d.entradas == 0 && d.cancelado == false && d.status == 'ativo'
+        && d.checkins.size() == 0 && pertoDeAgora(d.criadoEm)
+        && eventoExiste(d.eventoId)
+        && evento(d.eventoId).get('status', '') == 'abertas'
+        && loteExiste(d.loteId)
+        && lote(d.loteId).get('eventoId', '') == d.eventoId
+        && lote(d.loteId).get('ativo', false) == true
+        && perto(d.valor, precoTipo(lote(d.loteId), d.tipo), 0.001)
+        && comissaoOk(d)
+        && vendidosTipo(loteDepois(d.loteId), d.tipo)
+             - vendidosTipo(lote(d.loteId), d.tipo) >= 1
+        && vendidosTipo(loteDepois(d.loteId), d.tipo)
+             - vendidosTipo(lote(d.loteId), d.tipo) <= 20
+        && vendidosTipo(loteDepois(d.loteId), d.tipo)
+             <= qtdTipo(lote(d.loteId), d.tipo)
+        && (d.tipo == 'masculino'
+            || vendidosTipo(loteDepois(d.loteId), 'masculino')
+               == vendidosTipo(lote(d.loteId), 'masculino'))
+        && (d.tipo == 'feminino'
+            || vendidosTipo(loteDepois(d.loteId), 'feminino')
+               == vendidosTipo(lote(d.loteId), 'feminino'))
+        && (d.tipo == 'casal'
+            || vendidosTipo(loteDepois(d.loteId), 'casal')
+               == vendidosTipo(lote(d.loteId), 'casal'))
+        && (d.tipo == 'cortesia'
+            || vendidosTipo(loteDepois(d.loteId), 'cortesia')
+               == vendidosTipo(lote(d.loteId), 'cortesia'));
+    }
+    // Migracao do historico local pelo administrador: ingresso antigo ou
+    // vendido por outro operador. Esquema continua fechado e cortesia
+    // continua com valor/comissao zero.
+    function migracaoIngressoOk(d) {
+      return isAdmin()
+        && d.keys().hasOnly(ingressoChaves())
+        && d.keys().hasAll(['codigo','token','eventoId','loteId','tipo',
+          'comprador','whatsapp','email','cpf','valor','pagamento',
+          'vendedorId','vendedorNome','entradas','cancelado','status',
+          'checkins','criadoEm'])
+        && d.codigo is string && d.codigo.size() <= 30
+        && d.token is string && d.token.size() >= 16 && d.token.size() <= 80
+        && idOk(d.eventoId) && idOk(d.loteId)
+        && d.tipo in ['masculino','feminino','casal','cortesia']
+        && strReq(d, 'comprador', 1, 160) && whatsOk(d.whatsapp)
+        && emailOk(d.email)
+        && d.cpf is string && d.cpf.size() <= 14
+        && strOk(d, 'clienteId', 80)
+        && d.valor is number && d.valor >= 0 && d.valor <= 100000
+        && d.pagamento in ['pix','dinheiro','cartao','cortesia']
+        && idOk(d.vendedorId) && strReq(d, 'vendedorNome', 1, 120)
+        && d.entradas is int && d.entradas >= 0 && d.entradas <= 2
+        && d.cancelado is bool
+        && d.status in ['ativo','parcial','utilizado','cancelado']
+        && d.checkins is list && d.checkins.size() <= 2
+        && d.criadoEm is number && d.criadoEm > 0
+        && (!('comissaoTipo' in d)
+            || d.comissaoTipo in ['sem','percentual','fixo'])
+        && numOk(d, 'comissaoTaxa', 0, 100000)
+        && numOk(d, 'comissaoValor', 0, 100000)
+        && boolOk(d, 'comissaoPaga')
+        && (!('comissaoPagaEm' in d) || d.comissaoPagaEm == null
+            || d.comissaoPagaEm is number)
+        && strOk(d, 'comissaoPagaPor', 120)
+        && numOk(d, 'canceladoEm', 0, 4102444800000)
+        && strOk(d, 'canceladoPor', 120) && strOk(d, 'canceladoPorId', 80)
+        && strOk(d, 'motivoCancelamento', 300)
+        && numOk(d, 'ultimoCheckinEm', 0, 4102444800000)
+        && ((d.tipo != 'cortesia' && d.pagamento != 'cortesia')
+            || (d.valor == 0 && d.get('comissaoValor', 0) == 0));
+    }
+
+    // ---------- operadores ----------
+    // Quem gerencia usuarios sem ser administrador nao cria/edita
+    // administrador, nao edita a si mesmo, nao concede permissao sensivel
+    // que nao tem e nao altera comissao de ninguem.
+    function concessaoOk(nova, antiga, nome) {
+      return nova.get(nome, false) != true
+        || antiga.get(nome, false) == true
+        || me().get('permissoes', {}).get(nome, false) == true;
+    }
+    function gerenteOk(novo, antigo) {
+      return perm('gerenciarUsuarios')
+        && novo.perfil != 'administrador'
+        && antigo.get('perfil', '') != 'administrador'
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'gerenciarUsuarios')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'configuracoes')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'comissoes')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'cancelar')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'reemitir')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'editarPrecos')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'cadastrarEventos');
+    }
+    match /usuarios/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid
+        || isAdmin() || perm('gerenciarUsuarios'));
+      allow list: if isAdmin() || perm('gerenciarUsuarios');
+      allow create: if perfilOk(request.resource.data)
+        && ((isAdmin())
+          || (gerenteOk(request.resource.data, {})
+              && request.resource.data.get('comissaoModo', 'padrao') == 'padrao'
+              && request.resource.data.get('comissaoValor', 0) == 0)
+          || (signedIn() && request.auth.uid == uid
+              && request.resource.data.perfil == 'administrador'
+              && request.resource.data.ativo == true
+              && (!hasBootstrap()
+                  || bootstrapAdminUid() == request.auth.uid)));
+      allow update: if perfilOk(request.resource.data)
+        && ((isAdmin()
+              // Ninguem se rebaixa/desativa nem rebaixa/desativa o
+              // administrador do bootstrap (nao travar o dono fora).
+              && (uid != request.auth.uid
+                  || (request.resource.data.perfil == resource.data.perfil
+                      && request.resource.data.ativo == resource.data.ativo))
+              && (uid != bootstrapAdminUid()
+                  || (request.resource.data.perfil == 'administrador'
+                      && request.resource.data.ativo == true)))
+          || (uid != request.auth.uid
+              && gerenteOk(request.resource.data, resource.data)
+              && request.resource.data.get('comissaoModo', 'padrao')
+                   == resource.data.get('comissaoModo', 'padrao')
+              && request.resource.data.get('comissaoValor', 0)
+                   == resource.data.get('comissaoValor', 0)
+              && request.resource.data.get('criadoEm', 0)
+                   == resource.data.get('criadoEm', 0)));
+      allow delete: if isAdmin() && uid != request.auth.uid
+        && uid != bootstrapAdminUid();
+    }
+
+    // ---------- configuracoes ----------
+    // Achado 4: antes qualquer conta Auth lia configuracoes/geral (chave
+    // Pix, EmailJS). Agora so perfil ativo; bootstrap continua publico
+    // (so guarda uid/data) para a tela de login e o primeiro cadastro.
+    match /configuracoes/{doc} {
+      allow get: if doc == 'bootstrap' || active();
+      allow list: if false;
+      allow create: if (doc == 'geral' && configOk(request.resource.data)
+            && (isAdmin() || perm('configuracoes')
+              // Primeiro administrador criando perfil+bootstrap+geral
+              // na mesma gravacao (Android): confere o estado final.
+              || (signedIn() && !hasBootstrap()
+                  && existsAfter(/databases/$(database)/documents/configuracoes/bootstrap)
+                  && getAfter(/databases/$(database)/documents/configuracoes/bootstrap)
+                       .data.get('adminUid', '') == request.auth.uid
+                  && existsAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+                  && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+                       .data.get('perfil', '') == 'administrador')))
+        || (doc == 'bootstrap' && signedIn()
+            && request.resource.data.keys().hasOnly(['adminUid','criadoEm'])
+            && request.resource.data.adminUid == request.auth.uid
+            && request.resource.data.criadoEm is number
+            && !hasBootstrap());
+      allow update: if (doc == 'geral' && configOk(request.resource.data)
+            && (isAdmin() || perm('configuracoes')))
+        || (doc == 'bootstrap' && isAdmin()
+            && request.resource.data.keys().hasOnly(['adminUid','criadoEm'])
+            && request.resource.data.adminUid == resource.data.adminUid);
+      allow delete: if false;
+    }
+
+    match /eventos/{id} {
+      allow read: if active();
+      allow create, update: if eventoOk(request.resource.data)
+        && (isAdmin() || perm('cadastrarEventos'));
+      allow delete: if isAdmin() || perm('cadastrarEventos');
+    }
+
+    match /lotes/{id} {
+      allow read: if active();
+      allow create: if loteOk(request.resource.data)
+        && (isAdmin()
+          || (perm('editarPrecos')
+              && request.resource.data.get('vendidos_masculino', 0) == 0
+              && request.resource.data.get('vendidos_feminino', 0) == 0
+              && request.resource.data.get('vendidos_casal', 0) == 0
+              && request.resource.data.get('vendidos_cortesia', 0) == 0));
+      allow update: if loteOk(request.resource.data)
+        && (isAdmin()
+          // Editar precos/quantidades nao mexe no contador de vendidos
+          // nem deixa a quantidade abaixo do ja vendido.
+          || (perm('editarPrecos')
+              && request.resource.data.get('vendidos_masculino', 0)
+                   == resource.data.get('vendidos_masculino', 0)
+              && request.resource.data.get('vendidos_feminino', 0)
+                   == resource.data.get('vendidos_feminino', 0)
+              && request.resource.data.get('vendidos_casal', 0)
+                   == resource.data.get('vendidos_casal', 0)
+              && request.resource.data.get('vendidos_cortesia', 0)
+                   == resource.data.get('vendidos_cortesia', 0)
+              && request.resource.data.qtd_masculino
+                   >= resource.data.get('vendidos_masculino', 0)
+              && request.resource.data.qtd_feminino
+                   >= resource.data.get('vendidos_feminino', 0)
+              && request.resource.data.qtd_casal
+                   >= resource.data.get('vendidos_casal', 0)
+              && request.resource.data.qtd_cortesia
+                   >= resource.data.get('vendidos_cortesia', 0))
+          // Baixa/devolucao de estoque da venda/cancelamento: um tipo
+          // pago por vez, delta limitado, dentro da quantidade.
+          || (request.resource.data.diff(resource.data).affectedKeys().size() == 1
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasAny(['vendidos_masculino','vendidos_feminino',
+                            'vendidos_casal'])
+              && ((perm('vender')
+                    && ((request.resource.data.get('vendidos_masculino', 0)
+                           - resource.data.get('vendidos_masculino', 0) >= 1
+                         && request.resource.data.get('vendidos_masculino', 0)
+                           - resource.data.get('vendidos_masculino', 0) <= 20
+                         && request.resource.data.get('vendidos_masculino', 0)
+                           <= resource.data.get('qtd_masculino', 0))
+                      || (request.resource.data.get('vendidos_feminino', 0)
+                           - resource.data.get('vendidos_feminino', 0) >= 1
+                         && request.resource.data.get('vendidos_feminino', 0)
+                           - resource.data.get('vendidos_feminino', 0) <= 20
+                         && request.resource.data.get('vendidos_feminino', 0)
+                           <= resource.data.get('qtd_feminino', 0))
+                      || (request.resource.data.get('vendidos_casal', 0)
+                           - resource.data.get('vendidos_casal', 0) >= 1
+                         && request.resource.data.get('vendidos_casal', 0)
+                           - resource.data.get('vendidos_casal', 0) <= 20
+                         && request.resource.data.get('vendidos_casal', 0)
+                           <= resource.data.get('qtd_casal', 0))))
+                || (perm('cancelar')
+                    && ((request.resource.data.get('vendidos_masculino', 0)
+                           - resource.data.get('vendidos_masculino', 0) == -1
+                         && request.resource.data.get('vendidos_masculino', 0) >= 0)
+                      || (request.resource.data.get('vendidos_feminino', 0)
+                           - resource.data.get('vendidos_feminino', 0) == -1
+                         && request.resource.data.get('vendidos_feminino', 0) >= 0)
+                      || (request.resource.data.get('vendidos_casal', 0)
+                           - resource.data.get('vendidos_casal', 0) == -1
+                         && request.resource.data.get('vendidos_casal', 0) >= 0))))));
+      allow delete: if isAdmin() || perm('editarPrecos');
+    }
+
+    match /ingressos/{id} {
+      allow get, list: if isAdmin() || perm('verTodasVendas')
+        || perm('checkin') || perm('buscarIngresso') || perm('comissoes')
+        || (perm('verPropriasVendas')
+            && resource.data.get('vendedorId', '') == request.auth.uid);
+      allow create: if vendaOk(request.resource.data, id)
+        || (migracaoIngressoOk(request.resource.data)
+            && (request.resource.data.vendedorId != request.auth.uid
+                || request.resource.data.criadoEm < agoraMs() - 604800000));
+      allow update: if request.resource.data.keys().hasOnly(ingressoChaves())
+        && ((isAdmin() && migracaoIngressoOk(request.resource.data))
+          // Cancelamento pelo vendedor: so o proprio, nao utilizado,
+          // com devolucao de 1 ao lote na mesma transacao.
+          || (perm('cancelar')
+              && resource.data.get('vendedorId', '') == request.auth.uid
+              && resource.data.get('tipo', '') != 'cortesia'
+              && resource.data.get('pagamento', '') != 'cortesia'
+              && resource.data.get('entradas', 0) == 0
+              && resource.data.get('cancelado', false) == false
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['cancelado','status','canceladoEm',
+                     'canceladoPor','canceladoPorId','motivoCancelamento'])
+              && request.resource.data.cancelado == true
+              && request.resource.data.status == 'cancelado'
+              && request.resource.data.canceladoPorId == request.auth.uid
+              && request.resource.data.canceladoPor == me().get('nome', '')
+              && pertoDeAgora(request.resource.data.canceladoEm)
+              && strOk(request.resource.data, 'motivoCancelamento', 300)
+              && (!loteExiste(resource.data.loteId)
+                  || vendidosTipo(loteDepois(resource.data.loteId),
+                       resource.data.tipo)
+                     - vendidosTipo(lote(resource.data.loteId),
+                       resource.data.tipo) == -1))
+          // Reemissao: novo codigo/token, ingresso ativo e nao utilizado.
+          || (perm('reemitir')
+              && resource.data.get('tipo', '') != 'cortesia'
+              && resource.data.get('pagamento', '') != 'cortesia'
+              && resource.data.get('cancelado', false) == false
+              && resource.data.get('entradas', 0) == 0
+              && (resource.data.get('vendedorId', '') == request.auth.uid
+                  || perm('verTodasVendas'))
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['codigo','token'])
+              && request.resource.data.codigo.matches('^BV-[A-Z0-9]{6,10}$')
+              && request.resource.data.token.matches('^[a-f0-9]{36}$')
+              && request.resource.data.codigo != resource.data.codigo
+              && request.resource.data.token != resource.data.token)
+          // Comissao paga/desfeita: so os campos do pagamento.
+          || (perm('comissoes')
+              && resource.data.get('tipo', '') != 'cortesia'
+              && resource.data.get('pagamento', '') != 'cortesia'
+              && resource.data.get('cancelado', false) == false
+              && resource.data.get('comissaoValor', 0) > 0
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['comissaoPaga','comissaoPagaEm','comissaoPagaPor'])
+              && ((request.resource.data.comissaoPaga == true
+                    && pertoDeAgora(request.resource.data.comissaoPagaEm)
+                    && request.resource.data.comissaoPagaPor
+                         == me().get('nome', ''))
+                || (request.resource.data.comissaoPaga == false
+                    && request.resource.data.comissaoPagaEm == null
+                    && request.resource.data.comissaoPagaPor == '')))
+          // Check-in da portaria: entradas sobem 1 ou 2 (casal), status
+          // coerente e registro novo no historico do ingresso.
+          || (perm('checkin')
+              && resource.data.get('cancelado', false) == false
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['entradas','checkins','status','ultimoCheckinEm'])
+              && request.resource.data.entradas is int
+              && request.resource.data.entradas
+                   - resource.data.get('entradas', 0) >= 1
+              && request.resource.data.entradas
+                   - resource.data.get('entradas', 0) <= 2
+              && request.resource.data.entradas
+                   <= (resource.data.get('tipo', '') == 'casal' ? 2 : 1)
+              && request.resource.data.status
+                   == (request.resource.data.entradas
+                         >= (resource.data.get('tipo', '') == 'casal' ? 2 : 1)
+                       ? 'utilizado' : 'parcial')
+              && request.resource.data.checkins is list
+              && request.resource.data.checkins.size()
+                   == resource.data.get('checkins', []).size() + 1
+              && pertoDeAgora(request.resource.data.ultimoCheckinEm)));
+      allow delete: if isAdmin();
+    }
+
+    match /checkins/{id} {
+      allow read: if isAdmin() || perm('checkin') || perm('verContador')
+        || perm('relatorios') || perm('verTodasVendas');
+      allow create: if checkinOk(request.resource.data)
+        && (isAdmin()
+          || (perm('checkin')
+              && request.resource.data.porteiroId == request.auth.uid
+              && request.resource.data.porteiro == me().get('nome', '')
+              && pertoDeAgora(request.resource.data.quando)
+              && existsAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))
+              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))
+                   .data.get('codigo', '') == request.resource.data.codigo
+              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))
+                   .data.get('eventoId', '') == request.resource.data.eventoId
+              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))
+                   .data.get('status', '') in ['parcial','utilizado']));
+      allow update, delete: if isAdmin();
+    }
+
+    match /auditoria/{id} {
+      allow read: if isAdmin() || perm('relatorios');
+      allow create: if auditoriaOk(request.resource.data)
+        && (isAdmin()
+          || (active()
+              && request.resource.data.quem == me().get('nome', '')
+              && request.resource.data.quando >= agoraMs() - 2592000000
+              && request.resource.data.quando <= agoraMs() + 86400000));
+      allow update, delete: if isAdmin();
+    }
+
+    // Ingresso virtual publico: leitura so pelo token (id do documento),
+    // sem preco, pagamento ou dados sensiveis. Listar e proibido.
+    match /ingressosPublicos/{token} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if publicoOk(request.resource.data)
+        && token.matches('^[a-f0-9]{36}$')
+        && (isAdmin()
+          || (perm('vender') && request.resource.data.tipo != 'cortesia'
+              && request.resource.data.status == 'ativo'
+              && request.resource.data.entradas == 0
+              && (!('ingressoId' in request.resource.data)
+                  || (existsAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                           .data.get('token', '') == token
+                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                           .data.get('codigo', '')
+                         == request.resource.data.codigo
+                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                           .data.get('vendedorId', '')
+                         == request.auth.uid)))
+          || (perm('reemitir') && request.resource.data.tipo != 'cortesia'
+              && request.resource.data.status == 'ativo'
+              && request.resource.data.entradas == 0
+              && 'ingressoId' in request.resource.data
+              && existsAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                   .data.get('token', '') == token
+              && (getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                    .data.get('vendedorId', '') == request.auth.uid
+                  || perm('verTodasVendas')))
+          || (perm('checkin')
+              && request.resource.data.status in ['parcial','utilizado']));
+      allow update: if publicoOk(request.resource.data)
+        && (isAdmin()
+          || (perm('checkin')
+              && resource.data.get('status', '') != 'cancelado'
+              && request.resource.data.codigo == resource.data.codigo
+              && request.resource.data.comprador == resource.data.comprador
+              && request.resource.data.tipo == resource.data.tipo
+              && request.resource.data.entradas >= resource.data.entradas
+              && request.resource.data.status in ['parcial','utilizado'])
+          || ((perm('cancelar') || perm('reemitir'))
+              && resource.data.get('tipo', '') != 'cortesia'
+              && request.resource.data.codigo == resource.data.codigo
+              && request.resource.data.comprador == resource.data.comprador
+              && request.resource.data.tipo == resource.data.tipo
+              && request.resource.data.status == 'cancelado'
+              && request.resource.data.entradas == resource.data.entradas));
+      allow delete: if isAdmin()
+        || (perm('reemitir') && resource.data.get('tipo', '') != 'cortesia'
+            && (!('ingressoId' in resource.data)
+                || !existsAfter(/databases/$(database)/documents/ingressos/$(resource.data.ingressoId))
+                || getAfter(/databases/$(database)/documents/ingressos/$(resource.data.ingressoId))
+                     .data.get('token', '') != token));
+    }
+
+    match /clientes/{id} {
+      allow read: if isAdmin() || perm('clientes');
+      allow create: if clienteOk(request.resource.data)
+        && (isAdmin()
+          || (perm('clientes')
+              && request.resource.data.get('criadoPor', '')
+                   == me().get('nome', '')
+              && (!('criadoPorId' in request.resource.data)
+                  || request.resource.data.criadoPorId == ''
+                  || request.resource.data.criadoPorId
+                       == request.auth.uid)));
+      allow update: if clienteOk(request.resource.data)
+        && (isAdmin() || perm('clientes'))
+        && request.resource.data.get('criadoEm', 0)
+             == resource.data.get('criadoEm', 0)
+        && request.resource.data.get('criadoPor', '')
+             == resource.data.get('criadoPor', '')
+        && request.resource.data.get('criadoPorId', '')
+             == resource.data.get('criadoPorId', '');
+      allow delete: if isAdmin();
+    }
+
+    match /{documento=**} {
+      allow read, write: if false;
+    }
+  }
+}
