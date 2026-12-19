@@ -1,5 +1,5 @@
 rules_version = '2';
-// Bilheteria VIP - regras de seguranca 2.5 (19/12/2026).
+// Bilheteria VIP - regras de seguranca 2.6 (19/12/2026).
 // Cole em Firestore Database > Regras e toque em Publicar.
 // Correcoes da auditoria: configuracao so para perfil ativo; preco,
 // comissao, tipo, pagamento e baixa de estoque conferidos no banco;
@@ -11,6 +11,20 @@ rules_version = '2';
 // (criacao exclusiva: numero repetido derruba a gravacao inteira).
 // Versoes antigas do app/web continuam vendendo sem o numero; o
 // administrador migra os ingressos antigos ao abrir o sistema.
+// 2.6: blindagem contra documento legado sem enfraquecer as travas.
+// Comissao/configuracao com texto nao derruba a avaliacao (vale 0);
+// qtd/vendidos/entradas aceitam double integral; campo extra legado
+// preservado nao bloqueia check-in/cancelar/reemitir/comissao nem o
+// contador do lote nem o publico (create e edicao continuam estritos
+// e o administrador so grava documento limpo); publico criado por
+// vender/reemitir/checkin/cancelar exige ingressoId conferido contra
+// o ingresso (token/codigo/comprador/tipo/status/entradas), inclusive
+// o publico cancelado quando ele ainda nao existia; venda/migracao/
+// reemissao com codigo6 exige a reserva codigos6 na mesma gravacao;
+// gerente nao concede nenhuma permissao que nao tenha; codigos6 nao
+// e listavel por operador; preco do lote com no maximo 2 casas;
+// inicio/fim do evento em formato de data; check-in confere
+// comprador/tipo e auditoria confere o perfil do operador.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -52,9 +66,36 @@ service cloud.firestore {
     function numOk(d, k, min, max) {
       return !(k in d) || (d[k] is number && d[k] >= min && d[k] <= max);
     }
-    function intOk(d, k, min, max) {
-      return !(k in d) || (d[k] is int && d[k] >= min && d[k] <= max);
+    // Inteiro flexivel: aceita int e double integral (legado gravado
+    // como 5.0); texto/fracionario/fora da faixa recusa sem erro.
+    function inteiroFlexOk(v, min, max) {
+      return (v is int && v >= min && v <= max)
+        || (v is float && v >= min && v <= max && v == int(v));
     }
+    function intOk(d, k, min, max) {
+      return !(k in d) || inteiroFlexOk(d[k], min, max);
+    }
+    // Valor inteiro de um campo legado; tipo errado vira sentinela
+    // negativa para a comparacao recusar limpo, nunca erro.
+    function inteiroFlex(v) {
+      return v is int ? v
+        : (v is float && v >= -1000000 && v <= 1000000 && v == int(v)
+            ? int(v) : -999999);
+    }
+    // Numero seguro: texto/bool/NaN de perfil ou configuracao legados
+    // valem o padrao (0 na comissao), nunca erro de avaliacao.
+    function numSeguro(v, padrao) {
+      return (v is number && v == v) ? v : padrao;
+    }
+    function perto(a, b, tol) {
+      return a is number && b is number && a - b <= tol && b - a <= tol;
+    }
+    // Preco com no maximo 2 casas decimais (tolerancia de float).
+    function preco2Ok(d, k) {
+      return !(k in d) || (d[k] is number && d[k] == d[k]
+        && perto(math.round(d[k] * 100), d[k] * 100, 0.001));
+    }
+    function tamanhoLista(v) { return v is list ? v.size() : -1; }
     function idOk(v) {
       return v is string && v.matches('^[A-Za-z0-9_-]{1,80}$');
     }
@@ -115,7 +156,7 @@ service cloud.firestore {
             || d.comissaoModo in ['padrao','percentual','fixo','sem'])
         && numOk(d, 'comissaoValor', 0, 10000)
         && (d.get('comissaoModo', 'padrao') != 'percentual'
-            || d.get('comissaoValor', 0) <= 100)
+            || numSeguro(d.get('comissaoValor', 0), 0) <= 100)
         && numOk(d, 'criadoEm', 0, 4102444800000);
     }
     function configOk(d) {
@@ -159,7 +200,7 @@ service cloud.firestore {
         && (!('comissaoTipo' in d) || d.comissaoTipo in ['percentual','fixo'])
         && numOk(d, 'comissaoValorPadrao', 0, 10000)
         && (d.get('comissaoTipo', 'percentual') != 'percentual'
-            || d.get('comissaoValorPadrao', 0) <= 100)
+            || numSeguro(d.get('comissaoValorPadrao', 0), 0) <= 100)
         && (!('tema' in d) || d.tema in ['claro','escuro'])
         && (!('corPrincipal' in d)
             || d.corPrincipal.matches('^#[0-9A-Fa-f]{6}$'));
@@ -169,7 +210,12 @@ service cloud.firestore {
           'observacoes','status','imagem','criadoEm'])
         && d.keys().hasAll(['nome','inicio','status'])
         && strReq(d, 'nome', 1, 160) && strReq(d, 'inicio', 1, 40)
-        && strOk(d, 'fim', 40) && strOk(d, 'local', 240)
+        && d.inicio.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?([.][0-9]{1,3})?(Z|[+-][0-9]{2}:?[0-9]{2})?)?$')
+        && strOk(d, 'fim', 40)
+        && (!('fim' in d) || d.fim == ''
+            || (d.fim is string
+                && d.fim.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?([.][0-9]{1,3})?(Z|[+-][0-9]{2}:?[0-9]{2})?)?$')))
+        && strOk(d, 'local', 240)
         && strOk(d, 'descricao', 2000) && strOk(d, 'observacoes', 1000)
         && d.status in ['rascunho','abertas','encerradas','encerrado','cancelado']
         && (!('imagem' in d) || imagemOk(d.imagem))
@@ -188,7 +234,31 @@ service cloud.firestore {
         && numOk(d, 'preco_masculino', 0, 100000)
         && numOk(d, 'preco_feminino', 0, 100000)
         && numOk(d, 'preco_casal', 0, 100000)
+        && preco2Ok(d, 'preco_masculino') && preco2Ok(d, 'preco_feminino')
+        && preco2Ok(d, 'preco_casal')
         && d.preco_cortesia == 0
+        && intOk(d, 'qtd_masculino', 0, 100000)
+        && intOk(d, 'qtd_feminino', 0, 100000)
+        && intOk(d, 'qtd_casal', 0, 100000)
+        && intOk(d, 'qtd_cortesia', 0, 100000)
+        && intOk(d, 'vendidos_masculino', 0, 100000)
+        && intOk(d, 'vendidos_feminino', 0, 100000)
+        && intOk(d, 'vendidos_casal', 0, 100000)
+        && intOk(d, 'vendidos_cortesia', 0, 100000);
+    }
+    // Lote na baixa/devolucao de estoque (vender/cancelar): campo
+    // extra legado preservado e double integral nao bloqueiam; os
+    // campos relevantes sao validados. Criar/editar continua loteOk.
+    function loteContadorOk(d) {
+      return d.keys().hasAll(['eventoId', 'ativo'])
+        && idOk(d.eventoId) && d.ativo is bool
+        && strOk(d, 'nome', 1000)
+        && numOk(d, 'preco_masculino', 0, 100000)
+        && numOk(d, 'preco_feminino', 0, 100000)
+        && numOk(d, 'preco_casal', 0, 100000)
+        && numOk(d, 'preco_cortesia', 0, 100000)
+        && preco2Ok(d, 'preco_masculino') && preco2Ok(d, 'preco_feminino')
+        && preco2Ok(d, 'preco_casal')
         && intOk(d, 'qtd_masculino', 0, 100000)
         && intOk(d, 'qtd_feminino', 0, 100000)
         && intOk(d, 'qtd_casal', 0, 100000)
@@ -237,11 +307,8 @@ service cloud.firestore {
         && d.quando is number && d.quando > 0
         && d.resultado in ['Liberado','Liberado (parcial)'];
     }
-    function publicoOk(d) {
-      return d.keys().hasOnly(['codigo','codigo6','comprador','tipo','status',
-          'entradas','eventoNome','inicio','local','observacoes','bilheteria',
-          'atualizadoEm','ingressoId','eventoId'])
-        && d.keys().hasAll(['codigo','comprador','tipo','status','entradas',
+    function publicoCamposOk(d) {
+      return d.keys().hasAll(['codigo','comprador','tipo','status','entradas',
           'eventoNome','atualizadoEm'])
         && d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')
         && (!('codigo6' in d)
@@ -249,7 +316,7 @@ service cloud.firestore {
         && strReq(d, 'comprador', 1, 160)
         && d.tipo in ['masculino','feminino','casal','cortesia']
         && d.status in ['ativo','parcial','utilizado','cancelado']
-        && d.entradas is int && d.entradas >= 0 && d.entradas <= 2
+        && inteiroFlexOk(d.entradas, 0, 2)
         && strOk(d, 'eventoNome', 160) && strOk(d, 'inicio', 40)
         && strOk(d, 'local', 240) && strOk(d, 'observacoes', 1000)
         && strOk(d, 'bilheteria', 120)
@@ -257,6 +324,15 @@ service cloud.firestore {
         && (!('ingressoId' in d) || idOk(d.ingressoId))
         && (!('eventoId' in d) || idOk(d.eventoId));
     }
+    // Create continua estrito (sem campo extra); update valida os
+    // campos conhecidos e tolera extra legado preservado.
+    function publicoOk(d) {
+      return d.keys().hasOnly(['codigo','codigo6','comprador','tipo','status',
+          'entradas','eventoNome','inicio','local','observacoes','bilheteria',
+          'atualizadoEm','ingressoId','eventoId'])
+        && publicoCamposOk(d);
+    }
+    function publicoUpdateOk(d) { return publicoCamposOk(d); }
 
     // ---------- ingresso: esquema, preco, comissao, estoque ----------
     function ingressoChaves() {
@@ -281,7 +357,7 @@ service cloud.firestore {
         && d.valor is number && d.valor >= 0 && d.valor <= 100000
         && d.pagamento in ['pix','dinheiro','cartao','cortesia']
         && idOk(d.vendedorId) && strReq(d, 'vendedorNome', 1, 120)
-        && d.entradas is int && d.entradas >= 0 && d.entradas <= 2
+        && inteiroFlexOk(d.entradas, 0, 2)
         && d.cancelado is bool
         && d.status in ['ativo','parcial','utilizado','cancelado']
         && d.checkins is list && d.checkins.size() <= 2
@@ -319,23 +395,28 @@ service cloud.firestore {
         : {};
     }
     function precoTipo(l, tipo) {
-      return tipo == 'masculino' ? l.get('preco_masculino', -1)
-        : tipo == 'feminino' ? l.get('preco_feminino', -1)
-        : tipo == 'casal' ? l.get('preco_casal', -1) : 0;
+      return tipo == 'masculino' ? numSeguro(l.get('preco_masculino', -1), -1)
+        : tipo == 'feminino' ? numSeguro(l.get('preco_feminino', -1), -1)
+        : tipo == 'casal' ? numSeguro(l.get('preco_casal', -1), -1) : 0;
     }
     function qtdTipo(l, tipo) {
-      return tipo == 'masculino' ? l.get('qtd_masculino', 0)
-        : tipo == 'feminino' ? l.get('qtd_feminino', 0)
-        : tipo == 'casal' ? l.get('qtd_casal', 0)
-        : l.get('qtd_cortesia', 0);
+      return tipo == 'masculino' ? inteiroFlex(l.get('qtd_masculino', 0))
+        : tipo == 'feminino' ? inteiroFlex(l.get('qtd_feminino', 0))
+        : tipo == 'casal' ? inteiroFlex(l.get('qtd_casal', 0))
+        : inteiroFlex(l.get('qtd_cortesia', 0));
     }
     function vendidosTipo(l, tipo) {
-      return tipo == 'masculino' ? l.get('vendidos_masculino', 0)
-        : tipo == 'feminino' ? l.get('vendidos_feminino', 0)
-        : tipo == 'casal' ? l.get('vendidos_casal', 0)
-        : l.get('vendidos_cortesia', 0);
+      return tipo == 'masculino' ? inteiroFlex(l.get('vendidos_masculino', 0))
+        : tipo == 'feminino' ? inteiroFlex(l.get('vendidos_feminino', 0))
+        : tipo == 'casal' ? inteiroFlex(l.get('vendidos_casal', 0))
+        : inteiroFlex(l.get('vendidos_cortesia', 0));
     }
-    function clamp(v, min, max) { return v < min ? min : v > max ? max : v; }
+    // Texto/tipo errado/NaN valem o minimo (0 na comissao): a venda
+    // confere contra 0 e recusa limpo se divergir, nunca erro.
+    function clamp(v, min, max) {
+      return !(v is number) || v != v ? min
+        : v < min ? min : v > max ? max : v;
+    }
     function semComissao() {
       return configGeral().get('comissaoAtiva', false) != true
         || me().get('perfil', '') == 'porteiro'
@@ -360,7 +441,6 @@ service cloud.firestore {
           ? clamp(configGeral().get('comissaoValorPadrao', 0), 0, 100000)
           : clamp(configGeral().get('comissaoValorPadrao', 0), 0, 100);
     }
-    function perto(a, b, tol) { return a - b <= tol && b - a <= tol; }
     function comissaoOk(d) {
       // Cortesia nunca gera comissao, mesmo com comissao do
       // administrador ativa (senao nenhuma cortesia passava).
@@ -376,6 +456,38 @@ service cloud.firestore {
                  : comissaoTaxaEsperada(), 0.011))
         && d.comissaoPaga == false && d.comissaoPagaEm == null
         && d.comissaoPagaPor == '';
+    }
+    // Com codigo6, a reserva de unicidade tem de existir no estado
+    // final da mesma gravacao (criada nela ou ja existente).
+    function reservaCodigo6Ok(d) {
+      return !('codigo6' in d)
+        || (idOk(d.get('eventoId', ''))
+            && d.codigo6 is string && d.codigo6.matches('^[0-9]{6}$')
+            && existsAfter(/databases/$(database)/documents/codigos6/$(d.eventoId + '_' + d.codigo6)));
+    }
+    // Publico conferido contra o ingresso no estado final: sem
+    // ingressoId ou divergindo token/codigo/comprador/tipo/status/
+    // entradas, nao cria (nada de publico falso).
+    function publicoConfereIngresso(d, token) {
+      return 'ingressoId' in d && idOk(d.ingressoId)
+        && existsAfter(/databases/$(database)/documents/ingressos/$(d.ingressoId))
+        && getAfter(/databases/$(database)/documents/ingressos/$(d.ingressoId))
+             .data.get('token', '') == token
+        && getAfter(/databases/$(database)/documents/ingressos/$(d.ingressoId))
+             .data.get('codigo', '') == d.codigo
+        && getAfter(/databases/$(database)/documents/ingressos/$(d.ingressoId))
+             .data.get('codigo6', '') == d.get('codigo6', '')
+        && getAfter(/databases/$(database)/documents/ingressos/$(d.ingressoId))
+             .data.get('comprador', '') == d.comprador
+        && getAfter(/databases/$(database)/documents/ingressos/$(d.ingressoId))
+             .data.get('tipo', '') == d.tipo
+        && getAfter(/databases/$(database)/documents/ingressos/$(d.ingressoId))
+             .data.get('status', '') == d.status
+        && inteiroFlex(getAfter(/databases/$(database)/documents/ingressos/$(d.ingressoId))
+             .data.get('entradas', -1)) == inteiroFlex(d.entradas)
+        && (!('eventoId' in d)
+            || getAfter(/databases/$(database)/documents/ingressos/$(d.ingressoId))
+                 .data.get('eventoId', '') == d.eventoId);
     }
     // Venda nova (web/Android, inclusive versoes antigas): preco igual ao
     // do lote, comissao igual a regra do perfil/configuracao, evento com
@@ -395,6 +507,7 @@ service cloud.firestore {
           'status','checkins','criadoEm','comissaoTipo','comissaoTaxa',
           'comissaoValor','comissaoPaga','comissaoPagaEm','comissaoPagaPor'])
         && ingressoTiposOk(d)
+        && reservaCodigo6Ok(d)
         && (d.tipo == 'cortesia') == (d.pagamento == 'cortesia')
         && (d.tipo != 'cortesia' || isAdmin())
         && d.vendedorId == request.auth.uid
@@ -450,7 +563,7 @@ service cloud.firestore {
         && d.valor is number && d.valor >= 0 && d.valor <= 100000
         && d.pagamento in ['pix','dinheiro','cartao','cortesia']
         && idOk(d.vendedorId) && strReq(d, 'vendedorNome', 1, 120)
-        && d.entradas is int && d.entradas >= 0 && d.entradas <= 2
+        && inteiroFlexOk(d.entradas, 0, 2)
         && d.cancelado is bool
         && d.status in ['ativo','parcial','utilizado','cancelado']
         && d.checkins is list && d.checkins.size() <= 2
@@ -473,8 +586,9 @@ service cloud.firestore {
 
     // ---------- operadores ----------
     // Quem gerencia usuarios sem ser administrador nao cria/edita
-    // administrador, nao edita a si mesmo, nao concede permissao sensivel
-    // que nao tem e nao altera comissao de ninguem.
+    // administrador, nao edita a si mesmo, nao concede NENHUMA
+    // permissao que nao tenha (manter a que ja existia pode) e nao
+    // altera comissao de ninguem.
     function concessaoOk(nova, antiga, nome) {
       return nova.get(nome, false) != true
         || antiga.get(nome, false) == true
@@ -485,19 +599,39 @@ service cloud.firestore {
         && novo.perfil != 'administrador'
         && antigo.get('perfil', '') != 'administrador'
         && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
-             'gerenciarUsuarios')
+             'vender')
         && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
-             'configuracoes')
-        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
-             'comissoes')
+             'reenviar')
         && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
              'cancelar')
         && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
              'reemitir')
         && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'verPropriasVendas')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'verTodasVendas')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'verEventos')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'cadastrarEventos')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
              'editarPrecos')
         && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
-             'cadastrarEventos');
+             'checkin')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'buscarIngresso')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'verContador')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'relatorios')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'comissoes')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'gerenciarUsuarios')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'clientes')
+        && concessaoOk(novo.permissoes, antigo.get('permissoes', {}),
+             'configuracoes');
     }
     match /usuarios/{uid} {
       allow get: if signedIn() && (request.auth.uid == uid
@@ -582,62 +716,70 @@ service cloud.firestore {
               && request.resource.data.get('vendidos_feminino', 0) == 0
               && request.resource.data.get('vendidos_casal', 0) == 0
               && request.resource.data.get('vendidos_cortesia', 0) == 0));
-      allow update: if loteOk(request.resource.data)
-        && (isAdmin()
-          // Editar precos/quantidades nao mexe no contador de vendidos
-          // nem deixa a quantidade abaixo do ja vendido.
-          || (perm('editarPrecos')
-              && request.resource.data.get('vendidos_masculino', 0)
-                   == resource.data.get('vendidos_masculino', 0)
-              && request.resource.data.get('vendidos_feminino', 0)
-                   == resource.data.get('vendidos_feminino', 0)
-              && request.resource.data.get('vendidos_casal', 0)
-                   == resource.data.get('vendidos_casal', 0)
-              && request.resource.data.get('vendidos_cortesia', 0)
-                   == resource.data.get('vendidos_cortesia', 0)
-              && request.resource.data.qtd_masculino
-                   >= resource.data.get('vendidos_masculino', 0)
-              && request.resource.data.qtd_feminino
-                   >= resource.data.get('vendidos_feminino', 0)
-              && request.resource.data.qtd_casal
-                   >= resource.data.get('vendidos_casal', 0)
-              && request.resource.data.qtd_cortesia
-                   >= resource.data.get('vendidos_cortesia', 0))
-          // Baixa/devolucao de estoque da venda/cancelamento: um tipo
-          // pago por vez, delta limitado, dentro da quantidade.
-          || (request.resource.data.diff(resource.data).affectedKeys().size() == 1
-              && request.resource.data.diff(resource.data).affectedKeys()
-                   .hasAny(['vendidos_masculino','vendidos_feminino',
-                            'vendidos_casal'])
-              && ((perm('vender')
-                    && ((request.resource.data.get('vendidos_masculino', 0)
-                           - resource.data.get('vendidos_masculino', 0) >= 1
-                         && request.resource.data.get('vendidos_masculino', 0)
-                           - resource.data.get('vendidos_masculino', 0) <= 20
-                         && request.resource.data.get('vendidos_masculino', 0)
-                           <= resource.data.get('qtd_masculino', 0))
-                      || (request.resource.data.get('vendidos_feminino', 0)
-                           - resource.data.get('vendidos_feminino', 0) >= 1
-                         && request.resource.data.get('vendidos_feminino', 0)
-                           - resource.data.get('vendidos_feminino', 0) <= 20
-                         && request.resource.data.get('vendidos_feminino', 0)
-                           <= resource.data.get('qtd_feminino', 0))
-                      || (request.resource.data.get('vendidos_casal', 0)
-                           - resource.data.get('vendidos_casal', 0) >= 1
-                         && request.resource.data.get('vendidos_casal', 0)
-                           - resource.data.get('vendidos_casal', 0) <= 20
-                         && request.resource.data.get('vendidos_casal', 0)
-                           <= resource.data.get('qtd_casal', 0))))
-                || (perm('cancelar')
-                    && ((request.resource.data.get('vendidos_masculino', 0)
-                           - resource.data.get('vendidos_masculino', 0) == -1
-                         && request.resource.data.get('vendidos_masculino', 0) >= 0)
-                      || (request.resource.data.get('vendidos_feminino', 0)
-                           - resource.data.get('vendidos_feminino', 0) == -1
-                         && request.resource.data.get('vendidos_feminino', 0) >= 0)
-                      || (request.resource.data.get('vendidos_casal', 0)
-                           - resource.data.get('vendidos_casal', 0) == -1
-                         && request.resource.data.get('vendidos_casal', 0) >= 0))))));
+      // Edicao (admin/editarPrecos) exige documento estrito e nao
+      // mexe no contador nem deixa a quantidade abaixo do vendido.
+      // Baixa/devolucao de estoque aceita lote legado com extra/
+      // double integral (loteContadorOk): um contador por vez,
+      // delta limitado, dentro da quantidade; cortesia so admin.
+      allow update: if (loteOk(request.resource.data)
+            && (isAdmin()
+              || (perm('editarPrecos')
+                  && inteiroFlex(request.resource.data.get('vendidos_masculino', 0))
+                       == inteiroFlex(resource.data.get('vendidos_masculino', 0))
+                  && inteiroFlex(request.resource.data.get('vendidos_feminino', 0))
+                       == inteiroFlex(resource.data.get('vendidos_feminino', 0))
+                  && inteiroFlex(request.resource.data.get('vendidos_casal', 0))
+                       == inteiroFlex(resource.data.get('vendidos_casal', 0))
+                  && inteiroFlex(request.resource.data.get('vendidos_cortesia', 0))
+                       == inteiroFlex(resource.data.get('vendidos_cortesia', 0))
+                  && inteiroFlex(request.resource.data.qtd_masculino)
+                       >= inteiroFlex(resource.data.get('vendidos_masculino', 0))
+                  && inteiroFlex(request.resource.data.qtd_feminino)
+                       >= inteiroFlex(resource.data.get('vendidos_feminino', 0))
+                  && inteiroFlex(request.resource.data.qtd_casal)
+                       >= inteiroFlex(resource.data.get('vendidos_casal', 0))
+                  && inteiroFlex(request.resource.data.qtd_cortesia)
+                       >= inteiroFlex(resource.data.get('vendidos_cortesia', 0)))))
+        || (loteContadorOk(request.resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().size() == 1
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['vendidos_masculino','vendidos_feminino',
+                          'vendidos_casal','vendidos_cortesia'])
+            && (((isAdmin() || perm('vender'))
+                  && (((inteiroFlex(request.resource.data.get('vendidos_masculino', 0))
+                           - inteiroFlex(resource.data.get('vendidos_masculino', 0))) >= 1 && (inteiroFlex(request.resource.data.get('vendidos_masculino', 0))
+                           - inteiroFlex(resource.data.get('vendidos_masculino', 0))) <= 20
+                       && inteiroFlex(request.resource.data.get('vendidos_masculino', 0))
+                            <= inteiroFlex(resource.data.get('qtd_masculino', 0)))
+                    || ((inteiroFlex(request.resource.data.get('vendidos_feminino', 0))
+                           - inteiroFlex(resource.data.get('vendidos_feminino', 0))) >= 1 && (inteiroFlex(request.resource.data.get('vendidos_feminino', 0))
+                           - inteiroFlex(resource.data.get('vendidos_feminino', 0))) <= 20
+                       && inteiroFlex(request.resource.data.get('vendidos_feminino', 0))
+                            <= inteiroFlex(resource.data.get('qtd_feminino', 0)))
+                    || ((inteiroFlex(request.resource.data.get('vendidos_casal', 0))
+                           - inteiroFlex(resource.data.get('vendidos_casal', 0))) >= 1 && (inteiroFlex(request.resource.data.get('vendidos_casal', 0))
+                           - inteiroFlex(resource.data.get('vendidos_casal', 0))) <= 20
+                       && inteiroFlex(request.resource.data.get('vendidos_casal', 0))
+                            <= inteiroFlex(resource.data.get('qtd_casal', 0)))))
+              || ((isAdmin() || perm('cancelar'))
+                  && (((inteiroFlex(request.resource.data.get('vendidos_masculino', 0))
+                           - inteiroFlex(resource.data.get('vendidos_masculino', 0))) == -1
+                       && inteiroFlex(request.resource.data.get('vendidos_masculino', 0)) >= 0)
+                    || ((inteiroFlex(request.resource.data.get('vendidos_feminino', 0))
+                           - inteiroFlex(resource.data.get('vendidos_feminino', 0))) == -1
+                       && inteiroFlex(request.resource.data.get('vendidos_feminino', 0)) >= 0)
+                    || ((inteiroFlex(request.resource.data.get('vendidos_casal', 0))
+                           - inteiroFlex(resource.data.get('vendidos_casal', 0))) == -1
+                       && inteiroFlex(request.resource.data.get('vendidos_casal', 0)) >= 0)))
+              || (isAdmin()
+                  && (((inteiroFlex(request.resource.data.get('vendidos_cortesia', 0))
+                           - inteiroFlex(resource.data.get('vendidos_cortesia', 0))) >= 1 && (inteiroFlex(request.resource.data.get('vendidos_cortesia', 0))
+                           - inteiroFlex(resource.data.get('vendidos_cortesia', 0))) <= 20
+                       && inteiroFlex(request.resource.data.get('vendidos_cortesia', 0))
+                            <= inteiroFlex(resource.data.get('qtd_cortesia', 0)))
+                    || ((inteiroFlex(request.resource.data.get('vendidos_cortesia', 0))
+                           - inteiroFlex(resource.data.get('vendidos_cortesia', 0))) == -1
+                       && inteiroFlex(request.resource.data.get('vendidos_cortesia', 0)) >= 0)))));
       allow delete: if isAdmin() || perm('editarPrecos');
     }
 
@@ -648,15 +790,19 @@ service cloud.firestore {
             && resource.data.get('vendedorId', '') == request.auth.uid);
       allow create: if vendaOk(request.resource.data, id)
         || (migracaoIngressoOk(request.resource.data)
+            && reservaCodigo6Ok(request.resource.data)
             && (request.resource.data.vendedorId != request.auth.uid
                 || request.resource.data.criadoEm < agoraMs() - 604800000));
-      allow update: if request.resource.data.keys().hasOnly(ingressoChaves())
-        && ((isAdmin() && migracaoIngressoOk(request.resource.data))
+      // Sem hasOnly externo: extra legado preservado nao bloqueia
+      // as branches por affectedKeys; admin/migracao exige o
+      // documento limpo (migracaoIngressoOk tem hasOnly).
+      allow update: if ((isAdmin() && migracaoIngressoOk(request.resource.data))
           // Cancelamento pelo vendedor: so o proprio, nao utilizado,
           // com devolucao de 1 ao lote na mesma transacao.
           || (perm('cancelar')
               && resource.data.get('vendedorId', '') == request.auth.uid
-              && resource.data.get('tipo', '') != 'cortesia'
+              && resource.data.get('tipo', '')
+                   in ['masculino','feminino','casal']
               && resource.data.get('pagamento', '') != 'cortesia'
               && resource.data.get('entradas', 0) == 0
               && resource.data.get('cancelado', false) == false
@@ -669,14 +815,16 @@ service cloud.firestore {
               && request.resource.data.canceladoPor == me().get('nome', '')
               && pertoDeAgora(request.resource.data.canceladoEm)
               && strOk(request.resource.data, 'motivoCancelamento', 300)
-              && (!loteExiste(resource.data.loteId)
+              && (!idOk(resource.data.get('loteId', ''))
+                  || !loteExiste(resource.data.loteId)
                   || vendidosTipo(loteDepois(resource.data.loteId),
                        resource.data.tipo)
                      - vendidosTipo(lote(resource.data.loteId),
                        resource.data.tipo) == -1))
           // Reemissao: novo codigo/token, ingresso ativo e nao utilizado.
           || (perm('reemitir')
-              && resource.data.get('tipo', '') != 'cortesia'
+              && resource.data.get('tipo', '')
+                   in ['masculino','feminino','casal']
               && resource.data.get('pagamento', '') != 'cortesia'
               && resource.data.get('cancelado', false) == false
               && resource.data.get('entradas', 0) == 0
@@ -684,19 +832,27 @@ service cloud.firestore {
                   || perm('verTodasVendas'))
               && request.resource.data.diff(resource.data).affectedKeys()
                    .hasOnly(['codigo','codigo6','token'])
+              && request.resource.data.codigo is string
               && request.resource.data.codigo.matches('^BV-[A-Z0-9]{6,10}$')
+              && request.resource.data.token is string
               && request.resource.data.token.matches('^[a-f0-9]{36}$')
-              && request.resource.data.codigo != resource.data.codigo
-              && request.resource.data.token != resource.data.token
+              && request.resource.data.codigo
+                   != resource.data.get('codigo', '')
+              && request.resource.data.token
+                   != resource.data.get('token', '')
               && (!('codigo6' in request.resource.data)
-                  || (request.resource.data.codigo6.matches('^[0-9]{6}$')
+                  || (request.resource.data.codigo6 is string
+                      && request.resource.data.codigo6.matches('^[0-9]{6}$')
                       && request.resource.data.codigo6
-                           != resource.data.get('codigo6', ''))))
+                           != resource.data.get('codigo6', '')))
+              && reservaCodigo6Ok(request.resource.data))
           // Comissao paga/desfeita: so os campos do pagamento.
           || (perm('comissoes')
-              && resource.data.get('tipo', '') != 'cortesia'
+              && resource.data.get('tipo', '')
+                   in ['masculino','feminino','casal']
               && resource.data.get('pagamento', '') != 'cortesia'
               && resource.data.get('cancelado', false) == false
+              && resource.data.get('comissaoValor', 0) is number
               && resource.data.get('comissaoValor', 0) > 0
               && request.resource.data.diff(resource.data).affectedKeys()
                    .hasOnly(['comissaoPaga','comissaoPagaEm','comissaoPagaPor'])
@@ -711,22 +867,25 @@ service cloud.firestore {
           // coerente e registro novo no historico do ingresso.
           || (perm('checkin')
               && resource.data.get('cancelado', false) == false
+              && resource.data.get('tipo', '')
+                   in ['masculino','feminino','casal','cortesia']
               && request.resource.data.diff(resource.data).affectedKeys()
                    .hasOnly(['entradas','checkins','status','ultimoCheckinEm'])
-              && request.resource.data.entradas is int
-              && request.resource.data.entradas
-                   - resource.data.get('entradas', 0) >= 1
-              && request.resource.data.entradas
-                   - resource.data.get('entradas', 0) <= 2
-              && request.resource.data.entradas
+              && inteiroFlexOk(request.resource.data.get('entradas', -1), 0, 2)
+              && inteiroFlex(request.resource.data.get('entradas', -1))
+                   - inteiroFlex(resource.data.get('entradas', 0)) >= 1
+              && inteiroFlex(request.resource.data.get('entradas', -1))
+                   - inteiroFlex(resource.data.get('entradas', 0)) <= 2
+              && inteiroFlex(request.resource.data.get('entradas', -1))
                    <= (resource.data.get('tipo', '') == 'casal' ? 2 : 1)
               && request.resource.data.status
-                   == (request.resource.data.entradas
+                   == (inteiroFlex(request.resource.data.get('entradas', -1))
                          >= (resource.data.get('tipo', '') == 'casal' ? 2 : 1)
                        ? 'utilizado' : 'parcial')
               && request.resource.data.checkins is list
               && request.resource.data.checkins.size()
-                   == resource.data.get('checkins', []).size() + 1
+                   == tamanhoLista(resource.data.get('checkins', [])) + 1
+              && tamanhoLista(resource.data.get('checkins', [])) >= 0
               && pertoDeAgora(request.resource.data.ultimoCheckinEm)));
       allow delete: if isAdmin();
     }
@@ -746,7 +905,11 @@ service cloud.firestore {
               && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))
                    .data.get('eventoId', '') == request.resource.data.eventoId
               && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))
-                   .data.get('status', '') in ['parcial','utilizado']));
+                   .data.get('status', '') in ['parcial','utilizado']
+              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))
+                   .data.get('comprador', '') == request.resource.data.comprador
+              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ticketId))
+                   .data.get('tipo', '') == request.resource.data.tipo));
       allow update, delete: if isAdmin();
     }
 
@@ -756,6 +919,8 @@ service cloud.firestore {
         && (isAdmin()
           || (active()
               && request.resource.data.quem == me().get('nome', '')
+              && request.resource.data.get('perfil', '')
+                   == me().get('perfil', '')
               && request.resource.data.quando >= agoraMs() - 2592000000
               && request.resource.data.quando <= agoraMs() + 86400000));
       allow update, delete: if isAdmin();
@@ -766,71 +931,86 @@ service cloud.firestore {
     match /ingressosPublicos/{token} {
       allow get: if true;
       allow list: if false;
+      // Create estrito e conferido contra o ingresso: vender/
+      // reemitir/checkin/cancelar exigem ingressoId e token/codigo/
+      // comprador/tipo/status/entradas iguais aos do ingresso no
+      // estado final. Cancelar pode criar o publico cancelado que
+      // ainda nao existia (conferido do mesmo jeito).
       allow create: if publicoOk(request.resource.data)
         && token.matches('^[a-f0-9]{36}$')
         && (isAdmin()
           || (perm('vender') && request.resource.data.tipo != 'cortesia'
               && request.resource.data.status == 'ativo'
-              && request.resource.data.entradas == 0
-              && (!('ingressoId' in request.resource.data)
-                  || (existsAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
-                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
-                           .data.get('token', '') == token
-                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
-                           .data.get('codigo', '')
-                         == request.resource.data.codigo
-                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
-                           .data.get('codigo6', '')
-                         == request.resource.data.get('codigo6', '')
-                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
-                           .data.get('vendedorId', '')
-                         == request.auth.uid)))
+              && inteiroFlex(request.resource.data.entradas) == 0
+              && publicoConfereIngresso(request.resource.data, token)
+              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                   .data.get('vendedorId', '') == request.auth.uid)
           || (perm('reemitir') && request.resource.data.tipo != 'cortesia'
               && request.resource.data.status == 'ativo'
-              && request.resource.data.entradas == 0
-              && 'ingressoId' in request.resource.data
-              && existsAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
-              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
-                   .data.get('token', '') == token
-              && (request.resource.data.get('codigo6', '') == ''
-                  || getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
-                       .data.get('codigo6', '')
-                     == request.resource.data.get('codigo6', ''))
+              && inteiroFlex(request.resource.data.entradas) == 0
+              && publicoConfereIngresso(request.resource.data, token)
               && (getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
                     .data.get('vendedorId', '') == request.auth.uid
                   || perm('verTodasVendas')))
           || (perm('checkin')
-              && request.resource.data.status in ['parcial','utilizado']));
-      allow update: if publicoOk(request.resource.data)
+              && request.resource.data.status in ['parcial','utilizado']
+              && publicoConfereIngresso(request.resource.data, token))
+          || (perm('cancelar') && request.resource.data.tipo != 'cortesia'
+              && request.resource.data.status == 'cancelado'
+              && publicoConfereIngresso(request.resource.data, token)
+              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                   .data.get('cancelado', false) == true
+              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                   .data.get('vendedorId', '') == request.auth.uid));
+      // Update valida os campos conhecidos e tolera extra legado
+      // preservado; identidade (codigo/comprador/tipo) nao muda.
+      allow update: if publicoUpdateOk(request.resource.data)
         && (isAdmin()
           || (perm('checkin')
               && resource.data.get('status', '') != 'cancelado'
-              && request.resource.data.codigo == resource.data.codigo
+              && request.resource.data.codigo
+                   == resource.data.get('codigo', '')
               && (resource.data.get('codigo6', '') == ''
                   || request.resource.data.get('codigo6', '') == ''
                   || request.resource.data.get('codigo6', '')
                        == resource.data.get('codigo6', ''))
-              && request.resource.data.comprador == resource.data.comprador
-              && request.resource.data.tipo == resource.data.tipo
-              && request.resource.data.entradas >= resource.data.entradas
-              && request.resource.data.status in ['parcial','utilizado'])
+              && request.resource.data.comprador
+                   == resource.data.get('comprador', '')
+              && request.resource.data.tipo == resource.data.get('tipo', '')
+              && inteiroFlex(request.resource.data.entradas)
+                   >= inteiroFlex(resource.data.get('entradas', 0))
+              && inteiroFlex(request.resource.data.entradas)
+                   <= (resource.data.get('tipo', '') == 'casal' ? 2 : 1)
+              && request.resource.data.status in ['parcial','utilizado']
+              && (request.resource.data.status == 'utilizado')
+                   == (inteiroFlex(request.resource.data.entradas)
+                         >= (resource.data.get('tipo', '') == 'casal'
+                               ? 2 : 1)))
           || ((perm('cancelar') || perm('reemitir'))
               && resource.data.get('tipo', '') != 'cortesia'
-              && request.resource.data.codigo == resource.data.codigo
+              && request.resource.data.codigo
+                   == resource.data.get('codigo', '')
               && (resource.data.get('codigo6', '') == ''
                   || request.resource.data.get('codigo6', '') == ''
                   || request.resource.data.get('codigo6', '')
                        == resource.data.get('codigo6', ''))
-              && request.resource.data.comprador == resource.data.comprador
-              && request.resource.data.tipo == resource.data.tipo
+              && request.resource.data.comprador
+                   == resource.data.get('comprador', '')
+              && request.resource.data.tipo == resource.data.get('tipo', '')
               && request.resource.data.status == 'cancelado'
-              && request.resource.data.entradas == resource.data.entradas));
+              && inteiroFlex(request.resource.data.entradas)
+                   == inteiroFlex(resource.data.get('entradas', 0))));
+      // Apagar publico que ja nao existe (reemissao) nao trava a
+      // gravacao; delete de documento existente segue conferido.
       allow delete: if isAdmin()
-        || (perm('reemitir') && resource.data.get('tipo', '') != 'cortesia'
-            && (!('ingressoId' in resource.data)
-                || !existsAfter(/databases/$(database)/documents/ingressos/$(resource.data.ingressoId))
-                || getAfter(/databases/$(database)/documents/ingressos/$(resource.data.ingressoId))
-                     .data.get('token', '') != token));
+        || (perm('reemitir')
+            && ((resource == null
+                  && token.matches('^[a-f0-9]{36}$'))
+              || (resource.data.get('tipo', '') != 'cortesia'
+                  && (!('ingressoId' in resource.data)
+                      || !existsAfter(/databases/$(database)/documents/ingressos/$(resource.data.ingressoId))
+                      || getAfter(/databases/$(database)/documents/ingressos/$(resource.data.ingressoId))
+                           .data.get('token', '') != token))));
     }
 
     // Reserva de unicidade do codigo de 6 digitos: o id e
@@ -839,9 +1019,10 @@ service cloud.firestore {
     // Criada na mesma gravacao da venda/reemissao/migracao, conferida
     // contra o ingresso no estado final. Nao guarda dado pessoal.
     match /codigos6/{id} {
-      allow get, list: if isAdmin() || perm('vender') || perm('reemitir')
+      allow get: if isAdmin() || perm('vender') || perm('reemitir')
         || perm('checkin') || perm('buscarIngresso')
         || perm('verTodasVendas');
+      allow list: if isAdmin();
       allow create: if request.resource.data.keys()
             .hasOnly(['ingressoId','eventoId','codigo6','criadoEm'])
         && request.resource.data.keys()
@@ -877,14 +1058,18 @@ service cloud.firestore {
                   || request.resource.data.criadoPorId == ''
                   || request.resource.data.criadoPorId
                        == request.auth.uid)));
+      // Documento novo sempre estrito (clienteOk); administrador
+      // pode regularizar criado* legado invalido, os demais
+      // mantem a igualdade com o documento atual.
       allow update: if clienteOk(request.resource.data)
-        && (isAdmin() || perm('clientes'))
-        && request.resource.data.get('criadoEm', 0)
-             == resource.data.get('criadoEm', 0)
-        && request.resource.data.get('criadoPor', '')
-             == resource.data.get('criadoPor', '')
-        && request.resource.data.get('criadoPorId', '')
-             == resource.data.get('criadoPorId', '');
+        && (isAdmin()
+          || (perm('clientes')
+              && request.resource.data.get('criadoEm', 0)
+                   == resource.data.get('criadoEm', 0)
+              && request.resource.data.get('criadoPor', '')
+                   == resource.data.get('criadoPor', '')
+              && request.resource.data.get('criadoPorId', '')
+                   == resource.data.get('criadoPorId', '')));
       allow delete: if isAdmin();
     }
 
