@@ -1,5 +1,5 @@
 rules_version = '2';
-// Bilheteria VIP - regras de seguranca 2.9 (19/12/2026).
+// Bilheteria VIP - regras de seguranca 3.0 (19/12/2026).
 // Cole em Firestore Database > Regras e toque em Publicar.
 // Correcoes da auditoria: configuracao so para perfil ativo; preco,
 // comissao, tipo, pagamento e baixa de estoque conferidos no banco;
@@ -363,7 +363,6 @@ service cloud.firestore {
       return d.keys().hasOnly(['nome','whatsapp','email','cpf','nascimento',
           'cidade','observacoes','autorizaDivulgacao','criadoEm',
           'atualizadoEm','criadoPor','criadoPorId'])
-        && d.keys().hasAll(['nome'])
         && strReq(d, 'nome', 1, 160)
         && (!('whatsapp' in d) || whatsOk(d.whatsapp))
         && (!('email' in d) || emailOk(d.email))
@@ -400,9 +399,7 @@ service cloud.firestore {
         && d.resultado in ['Liberado','Liberado (parcial)'];
     }
     function publicoCamposOk(d) {
-      return d.keys().hasAll(['codigo','comprador','tipo','status','entradas',
-          'eventoNome','atualizadoEm'])
-        && d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')
+      return d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')
         && (!('codigo6' in d) || codigo6Ok(d.codigo6))
         && strReq(d, 'comprador', 1, 160)
         && d.tipo in ['masculino','feminino','casal','cortesia']
@@ -477,9 +474,10 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/eventos/$(id)).data;
     }
     function configGeral() {
-      return exists(/databases/$(database)/documents/configuracoes/geral)
-        ? get(/databases/$(database)/documents/configuracoes/geral).data
-        : {};
+      // Um get so (exists+get custava acesso/expressoes na venda
+      // paga). configuracoes/geral nasce no bootstrap; sem ela a
+      // venda paga recusa limpo em vez de conferir comissao errada.
+      return get(/databases/$(database)/documents/configuracoes/geral).data;
     }
     // Chave dinamica (tipo ja validado na lista de tipos): sem a
     // cadeia de ternarios por tipo a cada chamada.
@@ -499,22 +497,21 @@ service cloud.firestore {
       return !(v is number) || v != v ? min
         : v < min ? min : v > max ? max : v;
     }
-    function comissaoOk(d) {
+    function comissaoOk(d, u) {
       // Cortesia nunca gera comissao, mesmo com comissao do
       // administrador ativa (senao nenhuma cortesia passava) e
       // nem le configuracao/perfil nesse caminho.
       return (d.tipo == 'cortesia'
             ? d.comissaoTipo == 'sem' && d.comissaoTaxa == 0
               && d.comissaoValor == 0
-            : comissaoPagaOk(d))
+            : comissaoPagaOk(d, u))
         && d.comissaoPaga == false && d.comissaoPagaEm == null
         && d.comissaoPagaPor == '';
     }
-    function comissaoPagaOk(d) {
+    function comissaoPagaOk(d, u) {
       // Configuracao e perfil lidos uma vez (let): antes cada
       // esperado relia config+perfil e estourava a avaliacao.
       let cfg = configGeral();
-      let u = me();
       let modo = u.get('comissaoModo', 'padrao');
       let sem = cfg.get('comissaoAtiva', false) != true
         || u.get('perfil', '') == 'porteiro'
@@ -587,11 +584,7 @@ service cloud.firestore {
           'pagamento','vendedorId','vendedorNome','entradas','cancelado',
           'status','checkins','criadoEm','comissaoTipo','comissaoTaxa',
           'comissaoValor','comissaoPaga','comissaoPagaEm','comissaoPagaPor'])
-        && d.keys().hasAll(['codigo','token','eventoId','loteId','tipo',
-          'comprador','whatsapp','email','cpf','clienteId','valor',
-          'pagamento','vendedorId','vendedorNome','entradas','cancelado',
-          'status','checkins','criadoEm','comissaoTipo','comissaoTaxa',
-          'comissaoValor','comissaoPaga','comissaoPagaEm','comissaoPagaPor'])
+        && d.keys().size() >= 24
         && ingressoTiposOk(d)
         && reservaCodigo6Ok(d)
         && (d.tipo == 'cortesia') == (d.pagamento == 'cortesia')
@@ -606,7 +599,7 @@ service cloud.firestore {
         && loteAntes.get('eventoId', '') == d.eventoId
         && loteAntes.get('ativo', false) == true
         && perto(d.valor, precoTipo(loteAntes, d.tipo), 0.001)
-        && comissaoOk(d)
+        && comissaoOk(d, u)
         // Baixa na mesma transacao: so o contador do tipo muda
         // (diff), delta de 1 a 20 sem passar da quantidade.
         && loteApos.diff(loteAntes).affectedKeys()
@@ -982,7 +975,7 @@ service cloud.firestore {
       // ainda nao existia (conferido do mesmo jeito).
       allow create: if publicoOk(request.resource.data)
         && token.matches('^[a-f0-9]{36}$')
-        && (isAdmin()
+        && (adminDe(me())
           || (perm('vender') && request.resource.data.tipo != 'cortesia'
               && request.resource.data.status == 'ativo'
               && inteiroFlex(request.resource.data.entradas) == 0
