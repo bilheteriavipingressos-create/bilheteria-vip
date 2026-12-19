@@ -1,5 +1,5 @@
 rules_version = '2';
-// Bilheteria VIP - regras de seguranca 2.6 (19/12/2026).
+// Bilheteria VIP - regras de seguranca 2.7 (19/12/2026).
 // Cole em Firestore Database > Regras e toque em Publicar.
 // Correcoes da auditoria: configuracao so para perfil ativo; preco,
 // comissao, tipo, pagamento e baixa de estoque conferidos no banco;
@@ -25,6 +25,15 @@ rules_version = '2';
 // e listavel por operador; preco do lote com no maximo 2 casas;
 // inicio/fim do evento em formato de data; check-in confere
 // comprador/tipo e auditoria confere o perfil do operador.
+// 2.7: campo opcional vazio nao recusa fluxo legitimo (causa da
+// cortesia avulsa recusada: whatsapp '' na venda avulsa/nomeada sem
+// contato). whatsOk aceita '' ou formato valido (ingresso, migracao
+// e cliente; cliente pode nao ter whatsapp); codigo6 '' vale como
+// ausente (sem reserva); ingressoId/eventoId '' no publico; enums
+// opcionais vazios em configuracao/perfil/migracao valem o padrao;
+// auditoria aceita o perfil em slug ou rotulo (Vendedor). Preenchido
+// continua conferido: whatsapp/e-mail/cpf/codigo6 invalidos, preco,
+// comissao, estoque e cortesia so do administrador seguem recusados.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -103,8 +112,14 @@ service cloud.firestore {
       return v is string && v.size() <= 160
         && (v == '' || v.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$'));
     }
+    // WhatsApp opcional: '' (avulsa/nomeada/cliente sem contato) ou
+    // formato valido; preenchido invalido continua recusado.
     function whatsOk(v) {
-      return v is string && v.matches('^[+0-9 ()-]{10,20}$');
+      return v is string && (v == '' || v.matches('^[+0-9 ()-]{10,20}$'));
+    }
+    // Codigo de 6 digitos opcional: '' vale como ausente (sem reserva).
+    function codigo6Ok(v) {
+      return v is string && (v == '' || v.matches('^[0-9]{6}$'));
     }
     function cpfOk(v) {
       return v is string && (v == '' || v.matches('^[0-9]{11}$'));
@@ -153,7 +168,7 @@ service cloud.firestore {
         && d.ativo is bool
         && permsOk(d.permissoes)
         && (!('comissaoModo' in d)
-            || d.comissaoModo in ['padrao','percentual','fixo','sem'])
+            || d.comissaoModo in ['','padrao','percentual','fixo','sem'])
         && numOk(d, 'comissaoValor', 0, 10000)
         && (d.get('comissaoModo', 'padrao') != 'percentual'
             || numSeguro(d.get('comissaoValor', 0), 0) <= 100)
@@ -184,7 +199,7 @@ service cloud.firestore {
         && strOk(d, 'nomeRecebedorPix', 80) && strOk(d, 'cidadePix', 80)
         && strOk(d, 'msgWhatsapp', 2000) && strOk(d, 'msgEmailAssunto', 300)
         && strOk(d, 'msgDivulgacao', 2000) && strOk(d, 'msgEmail', 4000)
-        && (!('emailProvedor' in d) || d.emailProvedor in ['mailto','emailjs'])
+        && (!('emailProvedor' in d) || d.emailProvedor in ['','mailto','emailjs'])
         && strOk(d, 'emailRemetente', 160) && strOk(d, 'emailServicoId', 120)
         && strOk(d, 'emailTemplateId', 120) && strOk(d, 'emailChavePublica', 200)
         && strOk(d, 'appCheckSiteKey', 200)
@@ -197,12 +212,12 @@ service cloud.firestore {
         // Regras fixas do sistema: cortesia so do administrador e sem comissao.
         && d.get('cortesiaSomenteAdmin', true) == true
         && d.get('comissaoCortesia', false) == false
-        && (!('comissaoTipo' in d) || d.comissaoTipo in ['percentual','fixo'])
+        && (!('comissaoTipo' in d) || d.comissaoTipo in ['','percentual','fixo'])
         && numOk(d, 'comissaoValorPadrao', 0, 10000)
         && (d.get('comissaoTipo', 'percentual') != 'percentual'
             || numSeguro(d.get('comissaoValorPadrao', 0), 0) <= 100)
-        && (!('tema' in d) || d.tema in ['claro','escuro'])
-        && (!('corPrincipal' in d)
+        && (!('tema' in d) || d.tema in ['','claro','escuro'])
+        && (!('corPrincipal' in d) || d.corPrincipal == ''
             || d.corPrincipal.matches('^#[0-9A-Fa-f]{6}$'));
     }
     function eventoOk(d) {
@@ -272,8 +287,9 @@ service cloud.firestore {
       return d.keys().hasOnly(['nome','whatsapp','email','cpf','nascimento',
           'cidade','observacoes','autorizaDivulgacao','criadoEm',
           'atualizadoEm','criadoPor','criadoPorId'])
-        && d.keys().hasAll(['nome','whatsapp'])
-        && strReq(d, 'nome', 1, 160) && whatsOk(d.whatsapp)
+        && d.keys().hasAll(['nome'])
+        && strReq(d, 'nome', 1, 160)
+        && (!('whatsapp' in d) || whatsOk(d.whatsapp))
         && (!('email' in d) || emailOk(d.email))
         && (!('cpf' in d) || cpfOk(d.cpf))
         && strOk(d, 'nascimento', 10) && strOk(d, 'cidade', 120)
@@ -311,8 +327,7 @@ service cloud.firestore {
       return d.keys().hasAll(['codigo','comprador','tipo','status','entradas',
           'eventoNome','atualizadoEm'])
         && d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')
-        && (!('codigo6' in d)
-            || (d.codigo6 is string && d.codigo6.matches('^[0-9]{6}$')))
+        && (!('codigo6' in d) || codigo6Ok(d.codigo6))
         && strReq(d, 'comprador', 1, 160)
         && d.tipo in ['masculino','feminino','casal','cortesia']
         && d.status in ['ativo','parcial','utilizado','cancelado']
@@ -321,8 +336,9 @@ service cloud.firestore {
         && strOk(d, 'local', 240) && strOk(d, 'observacoes', 1000)
         && strOk(d, 'bilheteria', 120)
         && d.atualizadoEm is number && d.atualizadoEm > 0
-        && (!('ingressoId' in d) || idOk(d.ingressoId))
-        && (!('eventoId' in d) || idOk(d.eventoId));
+        && (!('ingressoId' in d) || d.ingressoId == ''
+            || idOk(d.ingressoId))
+        && (!('eventoId' in d) || d.eventoId == '' || idOk(d.eventoId));
     }
     // Create continua estrito (sem campo extra); update valida os
     // campos conhecidos e tolera extra legado preservado.
@@ -346,8 +362,7 @@ service cloud.firestore {
     }
     function ingressoTiposOk(d) {
       return d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')
-        && (!('codigo6' in d)
-            || (d.codigo6 is string && d.codigo6.matches('^[0-9]{6}$')))
+        && (!('codigo6' in d) || codigo6Ok(d.codigo6))
         && d.token is string && d.token.matches('^[a-f0-9]{36}$')
         && idOk(d.eventoId) && idOk(d.loteId)
         && d.tipo in ['masculino','feminino','casal','cortesia']
@@ -460,7 +475,7 @@ service cloud.firestore {
     // Com codigo6, a reserva de unicidade tem de existir no estado
     // final da mesma gravacao (criada nela ou ja existente).
     function reservaCodigo6Ok(d) {
-      return !('codigo6' in d)
+      return !('codigo6' in d) || d.codigo6 == ''
         || (idOk(d.get('eventoId', ''))
             && d.codigo6 is string && d.codigo6.matches('^[0-9]{6}$')
             && existsAfter(/databases/$(database)/documents/codigos6/$(d.eventoId + '_' + d.codigo6)));
@@ -551,8 +566,7 @@ service cloud.firestore {
           'vendedorId','vendedorNome','entradas','cancelado','status',
           'checkins','criadoEm'])
         && d.codigo is string && d.codigo.size() <= 30
-        && (!('codigo6' in d)
-            || (d.codigo6 is string && d.codigo6.matches('^[0-9]{6}$')))
+        && (!('codigo6' in d) || codigo6Ok(d.codigo6))
         && d.token is string && d.token.size() >= 16 && d.token.size() <= 80
         && idOk(d.eventoId) && idOk(d.loteId)
         && d.tipo in ['masculino','feminino','casal','cortesia']
@@ -569,7 +583,7 @@ service cloud.firestore {
         && d.checkins is list && d.checkins.size() <= 2
         && d.criadoEm is number && d.criadoEm > 0
         && (!('comissaoTipo' in d)
-            || d.comissaoTipo in ['sem','percentual','fixo'])
+            || d.comissaoTipo in ['','sem','percentual','fixo'])
         && numOk(d, 'comissaoTaxa', 0, 100000)
         && numOk(d, 'comissaoValor', 0, 100000)
         && boolOk(d, 'comissaoPaga')
@@ -841,6 +855,7 @@ service cloud.firestore {
               && request.resource.data.token
                    != resource.data.get('token', '')
               && (!('codigo6' in request.resource.data)
+                  || request.resource.data.codigo6 == ''
                   || (request.resource.data.codigo6 is string
                       && request.resource.data.codigo6.matches('^[0-9]{6}$')
                       && request.resource.data.codigo6
@@ -919,8 +934,18 @@ service cloud.firestore {
         && (isAdmin()
           || (active()
               && request.resource.data.quem == me().get('nome', '')
-              && request.resource.data.get('perfil', '')
-                   == me().get('perfil', '')
+              && me().get('perfil', '')
+                   in ['administrador','vendedor','porteiro']
+              && (request.resource.data.get('perfil', '')
+                    == me().get('perfil', '')
+                  // App/web gravam o rotulo (Vendedor), nao o slug.
+                  || request.resource.data.get('perfil', '')
+                    == (me().get('perfil', '') == 'administrador'
+                          ? 'Administrador'
+                        : me().get('perfil', '') == 'vendedor'
+                          ? 'Vendedor'
+                        : me().get('perfil', '') == 'porteiro'
+                          ? 'Porteiro' : ''))
               && request.resource.data.quando >= agoraMs() - 2592000000
               && request.resource.data.quando <= agoraMs() + 86400000));
       allow update, delete: if isAdmin();
