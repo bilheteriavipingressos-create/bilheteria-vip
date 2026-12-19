@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
-<meta name="bilheteria-version" content="2.13" />
+<meta name="bilheteria-version" content="2.14" />
 <meta name="referrer" content="no-referrer" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://unpkg.com https://www.gstatic.com https://www.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.emailjs.com https://www.google.com https://recaptcha.google.com; frame-src https://www.google.com https://recaptcha.google.com; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'" />
 <link rel="icon" href="data:," />
@@ -703,19 +703,34 @@ function precoDuasCasas(v){
 }
 /* Chave Pix: e-mail, telefone +55, CPF, CNPJ ou chave aleatoria (UUID).
    Maximo 77 caracteres para caber no campo 26 do BR Code. */
+function normalizarChavePix(chave){
+  var c=String(chave||"").trim().replace(/\s+/g,"");
+  if(!c) return {ok:true,tipo:"",chave:""};
+  if(c.length>77) return {ok:false,motivo:"longa demais (máximo 77 caracteres para caber no QR Code Pix)"};
+  if(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c)) return {ok:true,tipo:"e-mail",chave:c.toLowerCase()};
+  if(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(c))
+    return {ok:true,tipo:"chave aleatória",chave:c.toLowerCase()};
+  if(!/^[+0-9().\/-]+$/.test(c))
+    return {ok:false,motivo:"formato não reconhecido (use e-mail, telefone +55 com DDD, CPF, CNPJ com ou sem máscara ou chave aleatória)"};
+  var d=digits(c);
+  if(d.length===14)
+    return cnpjValido(d)?{ok:true,tipo:"CNPJ",chave:d}
+      :{ok:false,motivo:"CNPJ inválido: confira os 14 números (com ou sem pontos/barra)"};
+  if(d.length===11&&cpfValido(d)&&c[0]!=="+"&&c.indexOf("(")<0)
+    return {ok:true,tipo:"CPF",chave:d};
+  var tel=(d.length>11&&d.indexOf("55")===0)?d.slice(2):d;
+  if((tel.length===10||tel.length===11)&&tel[0]!=="0")
+    return {ok:true,tipo:"telefone",chave:"+55"+tel};
+  if(d.length===11)
+    return cpfValido(d)?{ok:true,tipo:"CPF",chave:d}
+      :{ok:false,motivo:"CPF inválido: confira os 11 números"};
+  return {ok:false,motivo:"formato não reconhecido (use e-mail, telefone +55 com DDD, CPF, CNPJ com ou sem máscara ou chave aleatória)"};
+}
 function validarChavePix(chave){
   var c=String(chave||"").trim();
   if(!c) return {ok:false,motivo:"vazia"};
-  if(c.length>77) return {ok:false,motivo:"longa demais (máximo 77 caracteres para caber no QR Code Pix)"};
-  if(/\s/.test(c)) return {ok:false,motivo:"não pode ter espaços"};
-  if(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c)) return {ok:true,tipo:"e-mail"};
-  if(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(c))
-    return {ok:true,tipo:"chave aleatória"};
-  if(/^\+55[1-9][0-9]{9,10}$/.test(c)) return {ok:true,tipo:"telefone"};
-  var d=digits(c);
-  if(d===c&&d.length===11&&cpfValido(d)) return {ok:true,tipo:"CPF"};
-  if(d===c&&d.length===14&&cnpjValido(d)) return {ok:true,tipo:"CNPJ"};
-  return {ok:false,motivo:"formato não reconhecido (use e-mail, telefone +55 com DDD, CPF, CNPJ ou chave aleatória)"};
+  var n=normalizarChavePix(c);
+  return n.ok?{ok:true,tipo:n.tipo,chave:n.chave}:n;
 }
 function cnpjValido(v){
   var d=digits(v); if(d.length!==14||/^(\d)\1{13}$/.test(d)) return false;
@@ -1243,7 +1258,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.13</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.14</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -1470,7 +1485,7 @@ function pixConfigConfirmada(){
   return !(typeof bancoLigado==="function"&&bancoLigado());
 }
 function gerarCodigoPix(valor,descricao,txid){
-  var chave=String(state.config.chavePix||"").trim();
+  var chave=(normalizarChavePix(state.config.chavePix).chave)||"";
   valor=Number(valor)||0;
   if(!validarChavePix(chave).ok||valor<=0||!pixConfigConfirmada()) return "";
   var conta=campoEMVPix("00","br.gov.bcb.pix")+campoEMVPix("01",chave);
@@ -1502,7 +1517,7 @@ function montarPixVenda(ev,tipo,qtd,valorTotal,codigos,whatsapp){
   /* Venda avulsa: sem WhatsApp do cliente, o Pix sai so na tela
      (QR/copia-e-cola), sem botao de envio para numero nenhum. */
   var waPix=/^0+$/.test(digits(whatsapp||""))?"":(whatsapp||"");
-  var chaveAtual=String(state.config.chavePix||"").trim();
+  var chaveAtual=(normalizarChavePix(state.config.chavePix).chave)||String(state.config.chavePix||"").trim();
   var validacao=validarChavePix(chaveAtual);
   return {valor:valorTotal,descricao:descricao,evento:ev?ev.nome:"",tipo:tipo,qtd:qtd,
     chave:pixConfigConfirmada()?chaveAtual:"",whatsapp:waPix,
@@ -3643,7 +3658,7 @@ function viewConfig(){
     '<div class="field" style="margin-top:14px"><label>Regras de segurança completas — versão nova (cole em Firestore → Regras → Publicar)</label>'+
     '<textarea id="cfg-rules" rows="12" readonly>'+esc(firestoreRules())+'</textarea></div>'+
     '<p class="small muted"><b>Importante — regras novas:</b> recopie e publique uma vez no projeto <b>'+esc(firebaseProjectId())+'</b>. Elas fecham a leitura das <b>configurações</b> (só perfil ativo — conta sem perfil não lê mais chave Pix/EmailJS), conferem <b>preço do lote, comissão, tipo/pagamento e baixa de estoque</b> de cada venda no banco, travam <b>promoção de perfil</b> por quem só gerencia usuários e validam os campos de cada coleção. O administrador continua conseguindo concluir o próprio cadastro e migrar os dados deste aparelho.</p></div>'+
-    '<div class="card section"><h3>Segurança e backup (versão 2.13)</h3>'+
+    '<div class="card section"><h3>Segurança e backup (versão 2.14)</h3>'+
     '<p class="small muted" style="line-height:1.65"><b>Backup agora:</b> baixe uma cópia dos dados deste aparelho (sem senhas). O arquivo contém dados pessoais (CPF, WhatsApp) — guarde em local seguro e não compartilhe.<br>'+
     '<b>No console do Firebase (uma vez, pelo administrador):</b> Authentication só com E-mail/senha, domínios autorizados só os usados, política de senha forte e contas antigas/órfãs removidas; alertas de cota/orçamento do projeto; backup automático/exportação agendada do Firestore conforme o plano; App Check registrado sem fiscalização até testar. No GitHub, ative a verificação em duas etapas (2FA).<br>'+
     '<b>Pix:</b> confira o comprovante do comprador antes de enviar/entregar o ingresso — o sistema gera o QR Pix, mas a confirmação do pagamento continua manual.</p>'+
@@ -3658,7 +3673,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.13",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.14",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
@@ -3694,6 +3709,7 @@ function saveConfig(){
   if(chavePix){
     var vp=validarChavePix(chavePix);
     if(!vp.ok) return falha("Chave Pix inválida: "+vp.motivo+". Confira em Pagamento Pix.");
+    chavePix=vp.chave;
   }
   var urlPublicaNova=$("cfg-url").value.trim(), siteNovo=$("cfg-site").value.trim();
   if(urlPublicaNova&&!safeHttpsUrl(urlPublicaNova))
