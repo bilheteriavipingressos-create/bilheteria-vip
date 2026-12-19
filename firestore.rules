@@ -1,5 +1,5 @@
 rules_version = '2';
-// Bilheteria VIP - regras de seguranca 2.3 (16/12/2026).
+// Bilheteria VIP - regras de seguranca 2.4 (19/12/2026).
 // Cole em Firestore Database > Regras e toque em Publicar.
 // Correcoes da auditoria: configuracao so para perfil ativo; preco,
 // comissao, tipo, pagamento e baixa de estoque conferidos no banco;
@@ -351,13 +351,18 @@ service cloud.firestore {
     }
     function perto(a, b, tol) { return a - b <= tol && b - a <= tol; }
     function comissaoOk(d) {
-      return d.comissaoTipo == comissaoTipoEsperado()
+      // Cortesia nunca gera comissao, mesmo com comissao do
+      // administrador ativa (senao nenhuma cortesia passava).
+      return (d.tipo == 'cortesia'
+            ? d.comissaoTipo == 'sem' && d.comissaoTaxa == 0
+              && d.comissaoValor == 0
+            : d.comissaoTipo == comissaoTipoEsperado()
         && perto(d.comissaoTaxa, comissaoTaxaEsperada(), 0.001)
         && perto(d.comissaoValor,
              comissaoTipoEsperado() == 'sem' ? 0
                : comissaoTipoEsperado() == 'percentual'
                  ? d.valor * comissaoTaxaEsperada() / 100
-                 : comissaoTaxaEsperada(), 0.011)
+                 : comissaoTaxaEsperada(), 0.011))
         && d.comissaoPaga == false && d.comissaoPagaEm == null
         && d.comissaoPagaPor == '';
     }
