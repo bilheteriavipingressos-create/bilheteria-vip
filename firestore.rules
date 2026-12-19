@@ -1,9 +1,16 @@
 rules_version = '2';
-// Bilheteria VIP - regras de seguranca 2.4 (19/12/2026).
+// Bilheteria VIP - regras de seguranca 2.5 (19/12/2026).
 // Cole em Firestore Database > Regras e toque em Publicar.
 // Correcoes da auditoria: configuracao so para perfil ativo; preco,
 // comissao, tipo, pagamento e baixa de estoque conferidos no banco;
 // promocoes de perfil travadas; esquemas de campos por colecao.
+// 2.5: codigo de 6 digitos (codigo6) sorteado e unico por evento,
+// para digitar na portaria quando o QR falhar. O QR continua com o
+// token secreto longo. A unicidade e garantida pela reserva
+// codigos6/{eventoId}_{codigo6}, criada na mesma gravacao da venda
+// (criacao exclusiva: numero repetido derruba a gravacao inteira).
+// Versoes antigas do app/web continuam vendendo sem o numero; o
+// administrador migra os ingressos antigos ao abrir o sistema.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -231,12 +238,14 @@ service cloud.firestore {
         && d.resultado in ['Liberado','Liberado (parcial)'];
     }
     function publicoOk(d) {
-      return d.keys().hasOnly(['codigo','comprador','tipo','status','entradas',
-          'eventoNome','inicio','local','observacoes','bilheteria',
+      return d.keys().hasOnly(['codigo','codigo6','comprador','tipo','status',
+          'entradas','eventoNome','inicio','local','observacoes','bilheteria',
           'atualizadoEm','ingressoId','eventoId'])
         && d.keys().hasAll(['codigo','comprador','tipo','status','entradas',
           'eventoNome','atualizadoEm'])
         && d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')
+        && (!('codigo6' in d)
+            || (d.codigo6 is string && d.codigo6.matches('^[0-9]{6}$')))
         && strReq(d, 'comprador', 1, 160)
         && d.tipo in ['masculino','feminino','casal','cortesia']
         && d.status in ['ativo','parcial','utilizado','cancelado']
@@ -251,7 +260,7 @@ service cloud.firestore {
 
     // ---------- ingresso: esquema, preco, comissao, estoque ----------
     function ingressoChaves() {
-      return ['codigo','token','eventoId','loteId','tipo','comprador',
+      return ['codigo','codigo6','token','eventoId','loteId','tipo','comprador',
         'whatsapp','email','cpf','clienteId','valor','pagamento',
         'vendedorId','vendedorNome','entradas','cancelado','status',
         'checkins','criadoEm','comissaoTipo','comissaoTaxa','comissaoValor',
@@ -261,6 +270,8 @@ service cloud.firestore {
     }
     function ingressoTiposOk(d) {
       return d.codigo is string && d.codigo.matches('^BV-[A-Z0-9]{6,10}$')
+        && (!('codigo6' in d)
+            || (d.codigo6 is string && d.codigo6.matches('^[0-9]{6}$')))
         && d.token is string && d.token.matches('^[a-f0-9]{36}$')
         && idOk(d.eventoId) && idOk(d.loteId)
         && d.tipo in ['masculino','feminino','casal','cortesia']
@@ -373,8 +384,8 @@ service cloud.firestore {
     function vendaOk(d, id) {
       return (isAdmin() || perm('vender'))
         && id.matches('^ing_[A-Za-z0-9]+$')
-        && d.keys().hasOnly(['codigo','token','eventoId','loteId','tipo',
-          'comprador','whatsapp','email','cpf','clienteId','valor',
+        && d.keys().hasOnly(['codigo','codigo6','token','eventoId','loteId',
+          'tipo','comprador','whatsapp','email','cpf','clienteId','valor',
           'pagamento','vendedorId','vendedorNome','entradas','cancelado',
           'status','checkins','criadoEm','comissaoTipo','comissaoTaxa',
           'comissaoValor','comissaoPaga','comissaoPagaEm','comissaoPagaPor'])
@@ -427,6 +438,8 @@ service cloud.firestore {
           'vendedorId','vendedorNome','entradas','cancelado','status',
           'checkins','criadoEm'])
         && d.codigo is string && d.codigo.size() <= 30
+        && (!('codigo6' in d)
+            || (d.codigo6 is string && d.codigo6.matches('^[0-9]{6}$')))
         && d.token is string && d.token.size() >= 16 && d.token.size() <= 80
         && idOk(d.eventoId) && idOk(d.loteId)
         && d.tipo in ['masculino','feminino','casal','cortesia']
@@ -670,11 +683,15 @@ service cloud.firestore {
               && (resource.data.get('vendedorId', '') == request.auth.uid
                   || perm('verTodasVendas'))
               && request.resource.data.diff(resource.data).affectedKeys()
-                   .hasOnly(['codigo','token'])
+                   .hasOnly(['codigo','codigo6','token'])
               && request.resource.data.codigo.matches('^BV-[A-Z0-9]{6,10}$')
               && request.resource.data.token.matches('^[a-f0-9]{36}$')
               && request.resource.data.codigo != resource.data.codigo
-              && request.resource.data.token != resource.data.token)
+              && request.resource.data.token != resource.data.token
+              && (!('codigo6' in request.resource.data)
+                  || (request.resource.data.codigo6.matches('^[0-9]{6}$')
+                      && request.resource.data.codigo6
+                           != resource.data.get('codigo6', ''))))
           // Comissao paga/desfeita: so os campos do pagamento.
           || (perm('comissoes')
               && resource.data.get('tipo', '') != 'cortesia'
@@ -763,6 +780,9 @@ service cloud.firestore {
                            .data.get('codigo', '')
                          == request.resource.data.codigo
                       && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                           .data.get('codigo6', '')
+                         == request.resource.data.get('codigo6', '')
+                      && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
                            .data.get('vendedorId', '')
                          == request.auth.uid)))
           || (perm('reemitir') && request.resource.data.tipo != 'cortesia'
@@ -772,6 +792,10 @@ service cloud.firestore {
               && existsAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
               && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
                    .data.get('token', '') == token
+              && (request.resource.data.get('codigo6', '') == ''
+                  || getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                       .data.get('codigo6', '')
+                     == request.resource.data.get('codigo6', ''))
               && (getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
                     .data.get('vendedorId', '') == request.auth.uid
                   || perm('verTodasVendas')))
@@ -782,6 +806,10 @@ service cloud.firestore {
           || (perm('checkin')
               && resource.data.get('status', '') != 'cancelado'
               && request.resource.data.codigo == resource.data.codigo
+              && (resource.data.get('codigo6', '') == ''
+                  || request.resource.data.get('codigo6', '') == ''
+                  || request.resource.data.get('codigo6', '')
+                       == resource.data.get('codigo6', ''))
               && request.resource.data.comprador == resource.data.comprador
               && request.resource.data.tipo == resource.data.tipo
               && request.resource.data.entradas >= resource.data.entradas
@@ -789,6 +817,10 @@ service cloud.firestore {
           || ((perm('cancelar') || perm('reemitir'))
               && resource.data.get('tipo', '') != 'cortesia'
               && request.resource.data.codigo == resource.data.codigo
+              && (resource.data.get('codigo6', '') == ''
+                  || request.resource.data.get('codigo6', '') == ''
+                  || request.resource.data.get('codigo6', '')
+                       == resource.data.get('codigo6', ''))
               && request.resource.data.comprador == resource.data.comprador
               && request.resource.data.tipo == resource.data.tipo
               && request.resource.data.status == 'cancelado'
@@ -799,6 +831,39 @@ service cloud.firestore {
                 || !existsAfter(/databases/$(database)/documents/ingressos/$(resource.data.ingressoId))
                 || getAfter(/databases/$(database)/documents/ingressos/$(resource.data.ingressoId))
                      .data.get('token', '') != token));
+    }
+
+    // Reserva de unicidade do codigo de 6 digitos: o id e
+    // {eventoId}_{codigo6} e so pode ser criado uma vez (se ja
+    // existir, a escrita vira update, que so o administrador faz).
+    // Criada na mesma gravacao da venda/reemissao/migracao, conferida
+    // contra o ingresso no estado final. Nao guarda dado pessoal.
+    match /codigos6/{id} {
+      allow get, list: if isAdmin() || perm('vender') || perm('reemitir')
+        || perm('checkin') || perm('buscarIngresso')
+        || perm('verTodasVendas');
+      allow create: if request.resource.data.keys()
+            .hasOnly(['ingressoId','eventoId','codigo6','criadoEm'])
+        && request.resource.data.keys()
+             .hasAll(['ingressoId','eventoId','codigo6','criadoEm'])
+        && idOk(request.resource.data.ingressoId)
+        && idOk(request.resource.data.eventoId)
+        && request.resource.data.codigo6 is string
+        && request.resource.data.codigo6.matches('^[0-9]{6}$')
+        && id == request.resource.data.eventoId + '_'
+             + request.resource.data.codigo6
+        && request.resource.data.criadoEm is number
+        && request.resource.data.criadoEm > 0
+        && existsAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+        && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+             .data.get('codigo6', '') == request.resource.data.codigo6
+        && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+             .data.get('eventoId', '') == request.resource.data.eventoId
+        && (isAdmin() || perm('reemitir')
+          || (perm('vender')
+              && getAfter(/databases/$(database)/documents/ingressos/$(request.resource.data.ingressoId))
+                   .data.get('vendedorId', '') == request.auth.uid));
+      allow update, delete: if isAdmin();
     }
 
     match /clientes/{id} {
