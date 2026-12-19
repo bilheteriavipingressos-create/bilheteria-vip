@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
-<meta name="bilheteria-version" content="2.5" />
+<meta name="bilheteria-version" content="2.6" />
 <meta name="referrer" content="no-referrer" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://unpkg.com https://www.gstatic.com https://www.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.emailjs.com https://www.google.com https://recaptcha.google.com; frame-src https://www.google.com https://recaptcha.google.com; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'" />
 <link rel="icon" href="data:," />
@@ -1103,7 +1103,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.5</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.6</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -3087,7 +3087,7 @@ function viewConfig(){
     '<div class="field" style="margin-top:14px"><label>Regras de segurança completas — versão nova (cole em Firestore → Regras → Publicar)</label>'+
     '<textarea id="cfg-rules" rows="12" readonly>'+esc(firestoreRules())+'</textarea></div>'+
     '<p class="small muted"><b>Importante — regras novas da versão 2.3:</b> recopie e publique uma vez no projeto <b>'+esc(firebaseProjectId())+'</b>. Elas fecham a leitura das <b>configurações</b> (só perfil ativo — conta sem perfil não lê mais chave Pix/EmailJS), conferem <b>preço do lote, comissão, tipo/pagamento e baixa de estoque</b> de cada venda no banco, travam <b>promoção de perfil</b> por quem só gerencia usuários e validam os campos de cada coleção. O administrador continua conseguindo concluir o próprio cadastro e migrar os dados deste aparelho.</p></div>'+
-    '<div class="card section"><h3>Segurança e backup (versão 2.5)</h3>'+
+    '<div class="card section"><h3>Segurança e backup (versão 2.6)</h3>'+
     '<p class="small muted" style="line-height:1.65"><b>Backup agora:</b> baixe uma cópia dos dados deste aparelho (sem senhas). O arquivo contém dados pessoais (CPF, WhatsApp) — guarde em local seguro e não compartilhe.<br>'+
     '<b>No console do Firebase (uma vez, pelo administrador):</b> Authentication só com E-mail/senha, domínios autorizados só os usados, política de senha forte e contas antigas/órfãs removidas; alertas de cota/orçamento do projeto; backup automático/exportação agendada do Firestore conforme o plano; App Check registrado sem fiscalização até testar. No GitHub, ative a verificação em duas etapas (2FA).<br>'+
     '<b>Pix:</b> confira o comprovante do comprador antes de enviar/entregar o ingresso — o sistema gera o QR Pix, mas a confirmação do pagamento continua manual.</p>'+
@@ -3098,7 +3098,7 @@ function viewConfig(){
 function exportBackup(){
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.5",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.6",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
