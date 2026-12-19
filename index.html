@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
-<meta name="bilheteria-version" content="2.8" />
+<meta name="bilheteria-version" content="2.9" />
 <meta name="referrer" content="no-referrer" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://unpkg.com https://www.gstatic.com https://www.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.emailjs.com https://www.google.com https://recaptcha.google.com; frame-src https://www.google.com https://recaptcha.google.com; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'" />
 <link rel="icon" href="data:," />
@@ -657,12 +657,52 @@ function statusBadge(t){ var s=ticketStatus(t);
   return '<span class="badge '+cls+'">'+lbl+'</span>'; }
 function soldCount(batchId,tipo){ return state.tickets.filter(function(t){
   return t.loteId===batchId && t.tipo===tipo && !t.cancelado; }).length; }
+/* Numero vindo do banco pode estar como texto ("30", "30,00",
+   "1.000,00") em documento antigo: converte sem virar 0 a toa.
+   Booleano nao e numero aqui. */
+function numeroFlexivel(v){
+  if(typeof v==="number") return isFinite(v)?v:0;
+  if(typeof v!=="string") return 0;
+  var t=v.trim().replace(/^R\$\s*/i,"").replace(/\s+/g,"");
+  if(!t) return 0;
+  if(t.indexOf(",")>=0) t=t.replace(/\./g,"").replace(",",".");
+  var n=Number(t);
+  return isFinite(n)?n:0;
+}
+/* So numero de verdade conta (comissao): texto "10" nao vira taxa,
+   igual as regras, que so aceitam numero no perfil/configuracao. */
+function numeroEstrito(v){
+  return (typeof v==="number"&&isFinite(v))?v:0;
+}
+function clampNumero(v,min,max){
+  return Math.min(max,Math.max(min,numeroFlexivel(v)));
+}
+function clampInteiro(v,min,max){
+  return Math.min(max,Math.max(min,Math.trunc(numeroFlexivel(v))));
+}
+/* ativo/autoriza podem vir como texto ("false") ou numero em
+   documento antigo: "false" NAO pode virar true por ser texto. */
+function booleanoFlexivel(v,padrao){
+  if(typeof v==="boolean") return v;
+  if(typeof v==="number") return v!==0;
+  if(typeof v==="string"){
+    var t=v.trim().toLowerCase();
+    if(t==="true"||t==="1"||t==="sim"||t==="ativo"||t==="yes") return true;
+    if(t==="false"||t==="0"||t==="nao"||t==="não"||t==="inativo"||t==="no") return false;
+  }
+  return !!padrao;
+}
 function normalizeBatch(b){
-  /* Lotes antigos nao tem os campos de cortesia: valem como quantidade 0. */
+  /* Lotes antigos nao tem os campos de cortesia: valem como quantidade 0.
+     A copia crua do servidor fica guardada a parte para o reparo
+     detectar o lote sujo; aqui e so a exibicao/uso na tela. */
   if(!b) return b;
+  b.ativo=booleanoFlexivel(b.ativo,true);
   ALL_TYPES.forEach(function(tp){
-    if(b["qtd_"+tp]==null) b["qtd_"+tp]=0;
-    if(b["preco_"+tp]==null) b["preco_"+tp]=0;
+    b["qtd_"+tp]=clampInteiro(b["qtd_"+tp],0,100000);
+    b["preco_"+tp]=tp==="cortesia"?0:clampNumero(b["preco_"+tp],0,100000);
+    if(b["vendidos_"+tp]!=null)
+      b["vendidos_"+tp]=clampInteiro(b["vendidos_"+tp],0,100000);
   });
   b.preco_cortesia=0;
   return b;
@@ -738,8 +778,12 @@ function upsertClientFromSale(nome,wa,email,cpf){
   /* Venda avulsa nunca cadastra cliente (os chamadores nem chamam aqui). */
   if(nome===AVULSO_NOME&&/^0+$/.test(digits(wa||""))) return null;
   cpf=digits(cpf);
+  nome=String(nome||"").trim().slice(0,160);
+  if(email&&String(email).length>160) email="";
   var c=findClientByWhats(wa);
   if(c){
+    /* criadoEm/criadoPor/criadoPorId do cliente existente NAO mudam:
+       as regras exigem os mesmos valores no update. */
     if(nome) c.nome=nome;
     if(email&&!c.email) c.email=email;
     c.cpf=digits(c.cpf)||cpf;
@@ -789,23 +833,26 @@ function normalizeUser(u){
   u.permissoes=u.permissoes||{};
   PERMS.forEach(function(p){ if(u.permissoes[p[0]]===undefined) u.permissoes[p[0]]=d[p[0]]; });
   if(!u.comissaoModo) u.comissaoModo="padrao";
-  if(u.comissaoValor===undefined||u.comissaoValor===null) u.comissaoValor=0;
+  u.comissaoValor=numeroEstrito(u.comissaoValor);
   return u;
 }
 state.users.forEach(normalizeUser);
 (state.batches||[]).forEach(normalizeBatch);
 function comissaoRegra(user){
   var cfg=state.config;
-  if(!cfg.comissaoAtiva||!user) return null;
+  /* Igual as regras: so booleano true liga a comissao. Texto
+     "false"/"true" na configuracao antiga nao conta como ligado,
+     e valor de comissao so conta se for numero de verdade. */
+  if(cfg.comissaoAtiva!==true||!user) return null;
   if(user.perfil==="porteiro") return null;
-  if(user.perfil==="administrador"&&!cfg.comissaoAdmin) return null;
+  if(user.perfil==="administrador"&&cfg.comissaoAdmin!==true) return null;
   var modo=user.comissaoModo||"padrao";
   if(modo==="sem") return null;
-  if(modo==="percentual") return {tipo:"percentual",taxa:Math.min(100,Math.max(0,Number(user.comissaoValor)||0))};
-  if(modo==="fixo") return {tipo:"fixo",taxa:Math.max(0,Number(user.comissaoValor)||0)};
+  if(modo==="percentual") return {tipo:"percentual",taxa:Math.min(100,Math.max(0,numeroEstrito(user.comissaoValor)))};
+  if(modo==="fixo") return {tipo:"fixo",taxa:Math.min(100000,Math.max(0,numeroEstrito(user.comissaoValor)))};
   return {tipo:cfg.comissaoTipo==="fixo"?"fixo":"percentual",
-    taxa:cfg.comissaoTipo==="fixo"?Math.max(0,Number(cfg.comissaoValorPadrao)||0)
-      :Math.min(100,Math.max(0,Number(cfg.comissaoValorPadrao)||0))};
+    taxa:cfg.comissaoTipo==="fixo"?Math.min(100000,Math.max(0,numeroEstrito(cfg.comissaoValorPadrao)))
+      :Math.min(100,Math.max(0,numeroEstrito(cfg.comissaoValorPadrao)))};
 }
 function calcComissao(user,valorIngresso,pagamento,tipo){
   var sem={comissaoTipo:"sem",comissaoTaxa:0,comissaoValor:0,comissaoPaga:false,comissaoPagaEm:null,comissaoPagaPor:""};
@@ -833,7 +880,7 @@ function userComissaoLabel(u){
 }
 function podeVerPropriaComissao(){
   var u=me(); if(!u||u.perfil==="porteiro") return false;
-  return !!(state.config.comissaoAtiva||state.tickets.some(function(t){
+  return !!(state.config.comissaoAtiva===true||state.tickets.some(function(t){
     return t.vendedorId===u.id&&(Number(t.comissaoValor)||0)>0; }));
 }
 function commissionTickets(){
@@ -857,7 +904,7 @@ function commissionPainelHtml(){
   var u=me(); if(!u||u.perfil==="porteiro") return "";
   var todas=can("comissoes"), lista=commissionTickets();
   var temComissao=lista.some(function(t){return !t.cancelado&&(Number(t.comissaoValor)||0)>0;});
-  if(!state.config.comissaoAtiva&&!temComissao) return "";
+  if(state.config.comissaoAtiva!==true&&!temComissao) return "";
   if(!todas&&u.perfil==="administrador"&&!temComissao) return "";
   /* Recorte padrao: evento(s) atual(is), com vendas abertas. O historico
      completo fica no relatorio de Comissoes (ou trocando o seletor). */
@@ -1103,7 +1150,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.8</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.9</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -1905,18 +1952,18 @@ function updateSellTotal(){
   var batch=batchById(ui.sellBatchId); if(!batch) return;
   var qtd=Math.min(20,Math.max(1,parseInt($("sell-qtd").value)||1));
   $("sell-qtd").value=qtd;
-  $("sell-valor").value = (ui.sellType==="cortesia"||$("sell-pag").value==="cortesia") ? 0 : ((Number(batch["preco_"+ui.sellType])||0)*qtd).toFixed(2);
+  $("sell-valor").value = (ui.sellType==="cortesia"||$("sell-pag").value==="cortesia") ? 0 : (numeroFlexivel(batch["preco_"+ui.sellType])*qtd).toFixed(2);
   updateSellCommissionPreview();
 }
 function commissionPreviewHtml(qtd,pag,valorTotal){
   var cfg=state.config, u=me();
-  if(!cfg.comissaoAtiva||!u||u.perfil==="porteiro") return "";
+  if(cfg.comissaoAtiva!==true||!u||u.perfil==="porteiro") return "";
   qtd=Math.max(1,qtd||1);
   var c=calcComissao(u,qtd?valorTotal/qtd:0,pag,ui.sellType);
   if(c.comissaoTipo==="sem"){
     var motivo=(pag==="cortesia"||ui.sellType==="cortesia")
       ? "Cortesia nunca gera comissão, porque só o administrador emite."
-      : (u.perfil==="administrador"&&!cfg.comissaoAdmin)
+      : (u.perfil==="administrador"&&cfg.comissaoAdmin!==true)
         ? "Administrador não ganha comissão nas próprias vendas (configuração atual)."
         : "Você está sem comissão nesta venda (comissão do seu usuário em Usuários).";
     return '<div class="notice" style="margin-bottom:14px"><span class="dot"></span><div><b>Sem comissão nesta venda.</b> <span class="muted">'+motivo+'</span></div></div>';
@@ -1976,6 +2023,11 @@ function genTokenUnico(evitarTokens){
     ||(evitarTokens&&evitarTokens.indexOf(tok)>=0)) tok=genToken();
   return tok;
 }
+/* clienteId no ingresso: no maximo 80 (regras); id antigo maior
+   que isso nao pode derrubar a venda. */
+function clienteIdVenda(cliente){
+  return (cliente&&String(cliente.id||"").length<=80)?cliente.id:"";
+}
 function doSell(){
   var batch=batchById(ui.sellBatchId), ev=eventById(ui.sellEventId), cfg=state.config;
   if(!ev||!batch) return toast("Escolha evento e lote ativo.","err");
@@ -1983,15 +2035,21 @@ function doSell(){
   /* Venda avulsa: sem campo de cliente na tela e sem validacao de
      nome/WhatsApp/e-mail/CPF (nem as regras de obrigatoriedade das
      Configuracoes). Grava o marcador interno do modelo avulso. */
-  var nome=avulsa?AVULSO_NOME:$("sell-nome").value.trim(),
-      wa=avulsa?AVULSO_WHATS:$("sell-wa").value.trim(),
+  /* Comprador cortado em 160 e e-mail acima de 160 nao derruba a
+     venda (igual ao app): as regras so aceitam ate 160 nos dois. */
+  var nome=avulsa?AVULSO_NOME:$("sell-nome").value.trim().slice(0,160),
+      wa=avulsa?AVULSO_WHATS:fmtWhats($("sell-wa").value.trim()),
       email=avulsa?"":$("sell-email").value.trim(),
       cpf=avulsa?"":digits($("sell-cpf").value),
       qtd=parseInt($("sell-qtd").value)||0, pag=$("sell-pag").value,
       valorTotal=0;
+  if(email.length>160){
+    email="";
+    toast("E-mail muito longo (mais de 160 caracteres): a venda segue sem e-mail, para o banco não recusar.","err");
+  }
   if(qtd<1||qtd>20) return toast("Quantidade por venda: de 1 a 20 ingressos.","err");
   /* Preco sempre o do lote (o banco confere de novo na transacao). */
-  valorTotal=ui.sellType==="cortesia"?0:round2((Number(batch["preco_"+ui.sellType])||0)*qtd);
+  valorTotal=ui.sellType==="cortesia"?0:round2(numeroFlexivel(batch["preco_"+ui.sellType])*qtd);
   if(!avulsa){
     if(!nome) return toast("Informe o nome do comprador.","err");
     if(digits(wa).length<10) return toast("Informe o WhatsApp do comprador com DDD.","err");
@@ -2029,7 +2087,7 @@ function doSell(){
     var novoId=uid("ing");
     while(ids.indexOf(novoId)>=0||state.tickets.some(function(x){return x.id===novoId;})) novoId=uid("ing");
     var t={id:novoId, codigo:genCode(codigosGerados), codigo6:genCode6(ev.id,codigos6Gerados), token:genTokenUnico(tokensGerados), eventoId:ev.id, loteId:batch.id,
-      tipo:ui.sellType, comprador:nome, whatsapp:wa, email:email, cpf:cpf, clienteId:cliente?cliente.id:"",
+      tipo:ui.sellType, comprador:nome, whatsapp:wa, email:email, cpf:cpf, clienteId:clienteIdVenda(cliente),
       valor:valorUnit, pagamento:pag,
       vendedorId:me().id, vendedorNome:me().nome, entradas:0, cancelado:false,
       status:"ativo", checkins:[], criadoEm:Date.now()};
@@ -2864,7 +2922,7 @@ function commissionSectionHtml(){
   var todas=can("comissoes");
   if(!todas&&!podeVerPropriaComissao()) return "";
   var temAlguma=commissionTickets().some(function(t){return (Number(t.comissaoValor)||0)>0;});
-  if(!state.config.comissaoAtiva&&!temAlguma){
+  if(state.config.comissaoAtiva!==true&&!temAlguma){
     return '<div class="card section"><h3>Comissões</h3><p class="muted">A comissão de vendas está <b>desligada</b>.'+
       (can("configuracoes")?' Ligue em <b>Configurações → Comissão de vendas</b>, escolha o tipo padrão (percentual ou valor fixo por ingresso) e, se quiser, ajuste a comissão de cada vendedor em <b>Usuários</b>.'
         :" Peça ao administrador para ligar em Configurações → Comissão de vendas.")+'</p></div>';
@@ -2881,10 +2939,10 @@ function commissionSectionHtml(){
   var html='<div class="card section"><div class="row between"><h3 style="margin:0">Comissões'+(todas?"":" — minhas comissões")+'</h3>'+
     '<button class="btn small" onclick="exportCommissionCSV()">Exportar comissões (CSV)</button></div>'+
     '<p class="small muted" style="margin:8px 0 14px">'+
-    (state.config.comissaoAtiva
+    (state.config.comissaoAtiva===true
       ? "Comissão padrão atual: <b>"+taxaLabel(state.config.comissaoTipo,state.config.comissaoValorPadrao)+"</b>"+
         " · cortesia nunca gera comissão (só o administrador emite)"+
-        (state.config.comissaoAdmin?" · administrador também ganha":" · administrador não ganha nas próprias vendas")+". "
+        (state.config.comissaoAdmin===true?" · administrador também ganha":" · administrador não ganha nas próprias vendas")+". "
       : "A comissão está <b>desligada</b> para vendas novas; abaixo ficam as comissões já gravadas. ")+
     "Cada venda guarda a comissão do momento em que foi feita — mudar a configuração não altera vendas antigas. "+
     "Vendas anteriores ao recurso de comissão aparecem como R$ 0 / sem comissão."+
@@ -3065,7 +3123,7 @@ function viewConfig(){
 
     '<div class="card section"><h3>Comissão de vendas</h3>'+
     '<p class="small muted" style="margin-bottom:10px">A comissão é calculada e <b>gravada em cada venda</b> no momento em que o ingresso é gerado: mudar esta configuração depois <b>não altera</b> comissões de vendas antigas. Cada vendedor pode ter comissão própria em <b>Usuários</b> (percentual, valor fixo ou sem comissão). Ingresso cancelado estorna a comissão, e a reemissão mantém a comissão original, sem duplicar. Porteiro não recebe nem vê comissão.</p>'+
-    switchRow("cfg-comissao-ativa","Comissão de vendas ligada","Desligada: nenhuma venda nova gera comissão (as já gravadas continuam nos relatórios).",c.comissaoAtiva)+
+    switchRow("cfg-comissao-ativa","Comissão de vendas ligada","Desligada: nenhuma venda nova gera comissão (as já gravadas continuam nos relatórios).",c.comissaoAtiva===true)+
     '<div class="grid2" style="margin-top:12px"><div class="field"><label>Tipo padrão da comissão</label><select id="cfg-comissao-tipo" aria-label="Tipo padrão da comissão">'+
       '<option value="percentual"'+(c.comissaoTipo!=="fixo"?" selected":"")+'>Percentual (% sobre o valor da venda)</option>'+
       '<option value="fixo"'+(c.comissaoTipo==="fixo"?" selected":"")+'>Valor fixo (R$ por ingresso vendido)</option></select></div>'+
@@ -3073,7 +3131,7 @@ function viewConfig(){
     '<input id="cfg-comissao-valor" aria-label="Valor padrão da comissão" type="number" min="0" step="any" value="'+esc(c.comissaoValorPadrao)+'">'+
     '<div class="small muted">Ex.: tipo percentual e valor 10 = o vendedor ganha 10% de cada venda. Percentual de 0 a 100.</div></div></div>'+
     '<div class="switch-row"><div><b>Cortesia não gera comissão</b><div class="small muted">Como só o administrador emite cortesia, ela nunca gera comissão — por isso não há mais a opção antiga de comissão em cortesia.</div></div><span class="badge gold">regra fixa</span></div>'+
-    switchRow("cfg-comissao-admin","Administrador também ganha comissão","Desligado (padrão): venda feita pelo administrador não gera comissão para ele. Ligado: vale a regra padrão ou a comissão própria dele em Usuários.",c.comissaoAdmin)+
+    switchRow("cfg-comissao-admin","Administrador também ganha comissão","Desligado (padrão): venda feita pelo administrador não gera comissão para ele. Ligado: vale a regra padrão ou a comissão própria dele em Usuários.",c.comissaoAdmin===true)+
     '</div>'+
 
     '<div class="card section"><h3>Portaria</h3>'+
@@ -3136,7 +3194,7 @@ function viewConfig(){
     '<div class="field" style="margin-top:14px"><label>Regras de segurança completas — versão nova (cole em Firestore → Regras → Publicar)</label>'+
     '<textarea id="cfg-rules" rows="12" readonly>'+esc(firestoreRules())+'</textarea></div>'+
     '<p class="small muted"><b>Importante — regras novas da versão 2.3:</b> recopie e publique uma vez no projeto <b>'+esc(firebaseProjectId())+'</b>. Elas fecham a leitura das <b>configurações</b> (só perfil ativo — conta sem perfil não lê mais chave Pix/EmailJS), conferem <b>preço do lote, comissão, tipo/pagamento e baixa de estoque</b> de cada venda no banco, travam <b>promoção de perfil</b> por quem só gerencia usuários e validam os campos de cada coleção. O administrador continua conseguindo concluir o próprio cadastro e migrar os dados deste aparelho.</p></div>'+
-    '<div class="card section"><h3>Segurança e backup (versão 2.8)</h3>'+
+    '<div class="card section"><h3>Segurança e backup (versão 2.9)</h3>'+
     '<p class="small muted" style="line-height:1.65"><b>Backup agora:</b> baixe uma cópia dos dados deste aparelho (sem senhas). O arquivo contém dados pessoais (CPF, WhatsApp) — guarde em local seguro e não compartilhe.<br>'+
     '<b>No console do Firebase (uma vez, pelo administrador):</b> Authentication só com E-mail/senha, domínios autorizados só os usados, política de senha forte e contas antigas/órfãs removidas; alertas de cota/orçamento do projeto; backup automático/exportação agendada do Firestore conforme o plano; App Check registrado sem fiscalização até testar. No GitHub, ative a verificação em duas etapas (2FA).<br>'+
     '<b>Pix:</b> confira o comprovante do comprador antes de enviar/entregar o ingresso — o sistema gera o QR Pix, mas a confirmação do pagamento continua manual.</p>'+
@@ -3147,7 +3205,7 @@ function viewConfig(){
 function exportBackup(){
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.8",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.9",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
@@ -3455,11 +3513,22 @@ function fsErr(e,contexto){
 }
 function publicDoc(t){
   /* Ingresso publico nunca leva WhatsApp/e-mail/CPF; na venda avulsa o
-     comprador sai como "Venda avulsa". */
+     comprador sai como "Venda avulsa". Textos cortados nos limites
+     das regras (publicoOk): evento antigo com nome/local/observacoes
+     longos nao pode derrubar a venda nem o check-in. */
   var e=eventById(t.eventoId);
-  var doc={codigo:t.codigo,comprador:t.comprador,tipo:t.tipo,status:ticketStatus(t),entradas:t.entradas,
-    eventoNome:e?e.nome:"",inicio:e?e.inicio:"",local:e?(e.local||""):"",observacoes:e?(e.observacoes||""):"",
-    bilheteria:state.config.nome,atualizadoEm:Date.now(),
+  var status=ticketStatus(t);
+  var doc={codigo:t.codigo,
+    comprador:String(t.comprador||"").slice(0,160)||"Cliente",
+    tipo:ALL_TYPES.indexOf(t.tipo)>=0?t.tipo:"masculino",
+    status:["ativo","parcial","utilizado","cancelado"].indexOf(status)>=0?status:"ativo",
+    entradas:clampInteiro(t.entradas,0,2),
+    eventoNome:String(e?(e.nome||""):"").slice(0,160),
+    inicio:String(e?(e.inicio||""):"").slice(0,40),
+    local:String(e?(e.local||""):"").slice(0,240),
+    observacoes:String(e?(e.observacoes||""):"").slice(0,1000),
+    bilheteria:String(state.config.nome||"").slice(0,120),
+    atualizadoEm:Date.now(),
     ingressoId:t.id,eventoId:t.eventoId};
   if(codigo6Valido(t.codigo6)) doc.codigo6=t.codigo6;
   return doc;
@@ -3469,7 +3538,7 @@ function profileDoc(u){
   PERMS.forEach(function(p){ perms[p[0]]=src[p[0]]===true; });
   return {nome:u.nome,email:u.email,whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
     permissoes:perms,
-    comissaoModo:u.comissaoModo||"padrao",comissaoValor:Number(u.comissaoValor)||0,
+    comissaoModo:u.comissaoModo||"padrao",comissaoValor:numeroEstrito(u.comissaoValor),
     criadoEm:u.criadoEm||Date.now()};
 }
 var CONFIG_SYNC_KEYS=["nome","logo","whatsappOficial","email","instagram","site","urlPublica",
@@ -3485,43 +3554,93 @@ function configDoc(){
   var c={}, d=defaultConfig();
   CONFIG_SYNC_KEYS.forEach(function(k){
     c[k]=state.config[k]!==undefined?state.config[k]:d[k]; });
-  c.cortesiaSomenteAdmin=true; c.comissaoCortesia=false; return c;
+  c.cortesiaSomenteAdmin=true; c.comissaoCortesia=false;
+  /* Comissao so grava booleano/numero de verdade (configOk). */
+  c.comissaoAtiva=state.config.comissaoAtiva===true;
+  c.comissaoAdmin=state.config.comissaoAdmin===true;
+  c.comissaoTipo=state.config.comissaoTipo==="fixo"?"fixo":"percentual";
+  c.comissaoValorPadrao=c.comissaoTipo==="fixo"
+    ? Math.min(10000,Math.max(0,numeroEstrito(state.config.comissaoValorPadrao)))
+    : Math.min(100,Math.max(0,numeroEstrito(state.config.comissaoValorPadrao)));
+  return c;
 }
 function eventoDoc(e){
-  return {nome:e.nome||"",inicio:e.inicio||"",fim:e.fim||"",local:e.local||"",
-    descricao:e.descricao||"",observacoes:e.observacoes||"",
-    status:e.status||"rascunho",imagem:e.imagem||"",criadoEm:e.criadoEm||Date.now()};
+  /* Cortes nos limites das regras (eventoOk). */
+  return {nome:String(e.nome||"").slice(0,160)||"Evento",
+    inicio:String(e.inicio||"").slice(0,40),fim:String(e.fim||"").slice(0,40),
+    local:String(e.local||"").slice(0,240),
+    descricao:String(e.descricao||"").slice(0,2000),
+    observacoes:String(e.observacoes||"").slice(0,1000),
+    status:["rascunho","abertas","encerradas","encerrado","cancelado"].indexOf(e.status)>=0?e.status:"rascunho",
+    imagem:e.imagem||"",
+    criadoEm:(typeof e.criadoEm==="number"&&isFinite(e.criadoEm)&&e.criadoEm>=0&&e.criadoEm<=4102444800000)?e.criadoEm:Date.now()};
 }
+/* Documento de lote SEMPRE limpo no esquema fechado das regras
+   (loteOk): so os 15 campos, tipos certos e valores na faixa.
+   Serve para criar/editar e para o reparo do lote sujo (set
+   completo apaga campo extra que ficou no banco). Contador
+   presente e preservado (mesmo como texto); faltante vira a
+   contagem de ingressos nao cancelados do lote/tipo. */
 function loteDoc(b,comVendidos){
-  normalizeBatch(b);
-  var d={eventoId:b.eventoId,nome:b.nome||"",ativo:b.ativo!==false};
+  var nome=String(b.nome==null?"":b.nome).trim().slice(0,120);
+  var d={eventoId:String(b.eventoId||""),nome:nome||"Lote",
+    ativo:booleanoFlexivel(b.ativo,true)};
   ALL_TYPES.forEach(function(tp){
-    d["preco_"+tp]=tp==="cortesia"?0:(Number(b["preco_"+tp])||0);
-    d["qtd_"+tp]=Math.max(0,parseInt(b["qtd_"+tp])||0);
+    d["preco_"+tp]=tp==="cortesia"?0:clampNumero(b["preco_"+tp],0,100000);
+    d["qtd_"+tp]=clampInteiro(b["qtd_"+tp],0,100000);
     if(comVendidos)
-      d["vendidos_"+tp]=b["vendidos_"+tp]==null?soldCount(b.id,tp)
-        :Math.max(0,parseInt(b["vendidos_"+tp])||0);
+      d["vendidos_"+tp]=b["vendidos_"+tp]==null
+        ? clampInteiro(soldCount(b.id,tp),0,100000)
+        : clampInteiro(b["vendidos_"+tp],0,100000);
   });
   return d;
 }
 function clienteDoc(c){
   normalizeClient(c);
-  /* Cliente antigo sem criadoEm: mantem 0 (padrao das regras no
-     update) para a gravacao nao derrubar a venda. */
-  return {nome:String(c.nome||"").slice(0,160),whatsapp:fmtWhats(c.whatsapp),
-    email:/^[^@ ]+@[^@ ]+[.][^@ ]+$/.test(c.email||"")?c.email:"",
+  /* criadoEm/criadoPor/criadoPorId EXATOS do cliente existente: as
+     regras exigem os mesmos valores no update (faltante vale
+     0/""/"" no banco, entao faltante aqui tambem vira 0/""/"").
+     Nao corta criadoPor nem converte criadoEm de texto: mudar o
+     valor faria o update ser recusado. Se mesmo assim o documento
+     antigo estiver fora do esquema, a gravacao do cliente vai
+     SEPARADA da venda e nao derruba o ingresso. */
+  var email=String(c.email||"");
+  return {nome:String(c.nome||"").slice(0,160)||"Cliente",
+    whatsapp:fmtWhats(c.whatsapp),
+    email:(email.length<=160&&/^[^@ ]+@[^@ ]+[.][^@ ]+$/.test(email))?email:"",
     cpf:digits(c.cpf).length===11?digits(c.cpf):"",
     nascimento:String(c.nascimento||"").slice(0,10),
     cidade:String(c.cidade||"").slice(0,120),
     observacoes:String(c.observacoes||"").slice(0,1000),
-    autorizaDivulgacao:c.autorizaDivulgacao!==false,
-    criadoEm:c.criadoEm===undefined?Date.now():(Number(c.criadoEm)||0),
-    atualizadoEm:c.atualizadoEm||Date.now(),
-    criadoPor:String(c.criadoPor||"").slice(0,120),criadoPorId:c.criadoPorId||""};
+    autorizaDivulgacao:booleanoFlexivel(c.autorizaDivulgacao,true),
+    criadoEm:(typeof c.criadoEm==="number"&&isFinite(c.criadoEm)
+      &&c.criadoEm>=0&&c.criadoEm<=4102444800000)?c.criadoEm:0,
+    atualizadoEm:(typeof c.atualizadoEm==="number"&&isFinite(c.atualizadoEm)
+      &&c.atualizadoEm>=0&&c.atualizadoEm<=4102444800000)?c.atualizadoEm:Date.now(),
+    criadoPor:typeof c.criadoPor==="string"?c.criadoPor:"",
+    criadoPorId:typeof c.criadoPorId==="string"?c.criadoPorId:""};
+}
+/* Espelho do clienteOk das regras: cliente antigo fora do esquema
+   nao entra no lote de sincronizacao (um recusado derrubava o
+   lote inteiro de clientes) nem e apagado por isso. */
+function clienteDocValido(d){
+  return !!d&&d.nome.length>=1&&d.nome.length<=160
+    &&/^[+0-9 ()-]{10,20}$/.test(d.whatsapp)
+    &&(d.email===""||(d.email.length<=160&&/^[^@ ]+@[^@ ]+[.][^@ ]+$/.test(d.email)))
+    &&(d.cpf===""||/^[0-9]{11}$/.test(d.cpf))
+    &&d.nascimento.length<=10&&d.cidade.length<=120
+    &&d.observacoes.length<=1000
+    &&typeof d.autorizaDivulgacao==="boolean"
+    &&d.criadoEm>=0&&d.criadoEm<=4102444800000
+    &&d.atualizadoEm>=0&&d.atualizadoEm<=4102444800000
+    &&d.criadoPor.length<=120
+    &&(d.criadoPorId===""||/^[A-Za-z0-9_-]{1,80}$/.test(d.criadoPorId));
 }
 function auditoriaDoc(a){
-  return {quando:a.quando,quem:a.quem,perfil:a.perfil||"",acao:a.acao,
-    detalhe:a.detalhe||"",sincronizado:true};
+  return {quando:a.quando,quem:String(a.quem||"—").slice(0,120)||"—",
+    perfil:String(a.perfil||"").slice(0,40),
+    acao:String(a.acao||"Registro").slice(0,120)||"Registro",
+    detalhe:String(a.detalhe||"").slice(0,1000),sincronizado:true};
 }
 /* ---- Login / sessão ---- */
 function saveFirebaseFromLogin(){
@@ -3708,23 +3827,93 @@ function atribuirCodigo6Faltantes(){
   });
   return alterados;
 }
-/* Lote antigo sem contadores/ativo no servidor: as regras conferem
-   o documento inteiro e os contadores dos outros tipos na venda.
-   Administrador regulariza ao abrir, gravando o lote completo
-   (contador faltante = ingressos nao cancelados do lote/tipo). */
-var reparandoLotes=false;
+/* Lote sujo no servidor derruba TODA venda daquele lote: as regras
+   conferem o documento inteiro (loteOk, esquema fechado) tambem no
+   update so do contador. Documento antigo pode ter campo extra,
+   ativo/preco/qtd/vendidos como texto, preco_cortesia diferente
+   de 0, nome vazio ou maior que 120, valor fora da faixa ou campo
+   faltante. Ao abrir como administrador, cada lote sujo e regravado
+   COMPLETO e limpo (set substitui o documento e apaga o campo
+   extra), uma vez por sessao, preservando os contadores do
+   servidor (contador faltante = ingressos nao cancelados do
+   lote/tipo). A leitura e feita de novo dentro da transacao, para
+   nao atropelar uma venda simultanea nem usar copia velha. */
+var LOTE_CAMPOS=["eventoId","nome","ativo",
+  "preco_masculino","qtd_masculino","vendidos_masculino",
+  "preco_feminino","qtd_feminino","vendidos_feminino",
+  "preco_casal","qtd_casal","vendidos_casal",
+  "preco_cortesia","qtd_cortesia","vendidos_cortesia"];
+function loteSujo(b){
+  if(!b||typeof b!=="object") return false;
+  var extra=Object.keys(b).some(function(k){
+    return k!=="id"&&LOTE_CAMPOS.indexOf(k)<0; });
+  if(extra) return true;
+  if(typeof b.eventoId!=="string"
+    ||!/^[A-Za-z0-9_-]{1,80}$/.test(b.eventoId)) return true;
+  if(typeof b.nome!=="string"||!b.nome.trim()||b.nome.length>120) return true;
+  if(typeof b.ativo!=="boolean") return true;
+  if(b.preco_cortesia!==0) return true;
+  return ALL_TYPES.some(function(tp){
+    var preco=b["preco_"+tp],qtd=b["qtd_"+tp],vend=b["vendidos_"+tp];
+    if(tp!=="cortesia"&&(typeof preco!=="number"||!isFinite(preco)
+      ||preco<0||preco>100000)) return true;
+    if(typeof qtd!=="number"||!Number.isInteger(qtd)
+      ||qtd<0||qtd>100000) return true;
+    if(typeof vend!=="number"||!Number.isInteger(vend)
+      ||vend<0||vend>100000) return true;
+    return false;
+  });
+}
+var lotesRawServidor=null, ingressosServidorOk=false;
+var reparandoLotes=false, reparoLotesSessao=false;
 function repararLotesLegadosAdmin(){
-  if(!fbDb||!fbAuthUser||!isAdmin()||reparandoLotes) return;
-  var legados=state.batches.filter(function(b){
-    return b.ativo===undefined||ALL_TYPES.some(function(tp){
-      return b["vendidos_"+tp]===undefined||b["vendidos_"+tp]===null; }); });
-  if(!legados.length||!state.tickets.length) return;
+  if(!fbDb||!fbAuthUser||!isAdmin()||reparandoLotes||reparoLotesSessao) return;
+  /* So com a copia crua vinda do servidor (a tela ja normaliza e
+     esconderia o defeito); sem ela, espera o proximo aviso. */
+  if(!lotesRawServidor) return;
+  var sujos=lotesRawServidor.filter(loteSujo);
+  if(!sujos.length){ reparoLotesSessao=true; return; }
+  var reparaveis=sujos.filter(function(b){
+    return typeof b.eventoId==="string"
+      &&/^[A-Za-z0-9_-]{1,80}$/.test(b.eventoId); });
+  /* Contador faltante sai dos ingressos: espera eles chegarem do
+     servidor antes de gravar (sem marcar a sessao como feita). */
+  var precisaIngressos=reparaveis.some(function(b){
+    return ALL_TYPES.some(function(tp){ return b["vendidos_"+tp]==null; }); });
+  var ouveIngressos=can("verTodasVendas")||can("checkin")
+    ||can("buscarIngresso")||can("comissoes");
+  if(precisaIngressos&&ouveIngressos&&!ingressosServidorOk) return;
+  /* Uma vez por sessao, mesmo se falhar: nada de loop de escrita a
+     cada aviso do listener. Recarregar a pagina tenta de novo. */
+  reparoLotesSessao=true;
+  if(!reparaveis.length){
+    toast("Há lote antigo com defeito que o sistema não consegue regularizar sozinho (evento do lote inválido). Confira os lotes em Eventos.","err");
+    return;
+  }
   reparandoLotes=true;
-  var batch=fbDb.batch();
-  legados.forEach(function(b){
-    batch.set(fbDb.collection("lotes").doc(b.id),loteDoc(b,true)); });
-  batch.commit().then(function(){ reparandoLotes=false; })
-    .catch(function(){ reparandoLotes=false; });
+  var feitos=0, falhas=0;
+  Promise.all(reparaveis.map(function(raw){
+    var ref=fbDb.collection("lotes").doc(raw.id);
+    return fbDb.runTransaction(function(tx){
+      return tx.get(ref).then(function(snap){
+        if(!snap.exists) return false;
+        var atual=snap.data(); atual.id=snap.id;
+        if(!loteSujo(atual)) return false;
+        if(typeof atual.eventoId!=="string"
+          ||!/^[A-Za-z0-9_-]{1,80}$/.test(atual.eventoId))
+          throw new Error("LOTE_EVENTO_INVALIDO");
+        tx.set(ref,loteDoc(atual,true));
+        return true;
+      });
+    }).then(function(fez){ if(fez) feitos++; })
+      .catch(function(){ falhas++; });
+  })).then(function(){
+    reparandoLotes=false;
+    if(feitos)
+      toast(feitos+" lote(s) antigo(s) regularizado(s) no banco (campos corrigidos), para a venda não ser recusada.");
+    if(falhas)
+      toast(falhas+" lote(s) antigo(s) não puderam ser regularizados agora. Recarregue a página como administrador para tentar de novo; se continuar, confira os lotes em Eventos.","err");
+  });
 }
 var migrandoCodigo6=false, migracaoCodigo6Avisada=false;
 function migrarCodigo6Admin(){
@@ -3856,10 +4045,17 @@ function startListeners(){
     state.events=snapToArray(snap); markSynced("eventos",state.events); save(false);
     migrarCodigo6Admin(); });
   on("lotes",fbDb.collection("lotes"),function(snap){
-    state.batches=snapToArray(snap).map(normalizeBatch); markSynced("lotes",state.batches); save(false);
+    var crus=snapToArray(snap);
+    /* Copia crua do servidor, antes da normalizacao da tela: e ela
+       que revela lote sujo (campo extra, tipo errado, faltante). */
+    if(!(snap.metadata&&snap.metadata.fromCache))
+      lotesRawServidor=crus.map(function(o){
+        try{ return JSON.parse(JSON.stringify(o)); }catch(e){ return o; } });
+    state.batches=crus.map(normalizeBatch); markSynced("lotes",state.batches); save(false);
     repararLotesLegadosAdmin(); });
   if(u && (can("verTodasVendas")||can("checkin")||can("buscarIngresso")||can("comissoes")))
     on("ingressos",fbDb.collection("ingressos"),function(snap){
+      if(!(snap.metadata&&snap.metadata.fromCache)) ingressosServidorOk=true;
       state.tickets=snapToArray(snap);
       /* Portaria sem ver todas/comissoes: tira da memoria/cache o que
          ela nao usa (valor, comissao, e-mail, vendedor). CPF fica
@@ -3931,9 +4127,17 @@ function fsDiffSync(force){
       maps.lotes[b.id]=loteDoc(b,!conhecido);
     });
   }
+  var clientesIgnorados={};
   if(can("clientes")){
     maps.clientes={};
-    state.clients.forEach(function(c){ maps.clientes[c.id]=clienteDoc(c); });
+    state.clients.forEach(function(c){
+      var doc=clienteDoc(c);
+      /* Cliente antigo fora do esquema fica de fora desta rodada
+         (nao derruba a sincronizacao dos demais) e NAO e apagado
+         do banco por estar fora do mapa. */
+      if(clienteDocValido(doc)) maps.clientes[c.id]=doc;
+      else clientesIgnorados[c.id]=true;
+    });
   }
   /* Auditoria: só entradas novas deste aparelho (criar). Reenviar as
      antigas viraria "atualizar", que as regras só deixam o
@@ -3974,7 +4178,7 @@ function fsDiffSync(force){
     });
     if(col==="eventos"||col==="lotes"||(col==="clientes"&&isAdmin())){
       Object.keys(prev).forEach(function(id){
-        if(!cur[id]){
+        if(!cur[id]&&!(col==="clientes"&&clientesIgnorados[id])){
           batchDe(col).delete(fbDb.collection(col).doc(id)); writes++;
           pendentes.push([col,id,null]);
         }
@@ -4033,6 +4237,11 @@ function doSellFirestore(ev,batch,d){
   if(ui.sellType==="cortesia"){ d.pag="cortesia"; d.valorTotal=0; }
   var avulsa=!!d.avulsa;
   if(avulsa){ d.nome=AVULSO_NOME; d.wa=AVULSO_WHATS; d.email=""; d.cpf=""; }
+  else{
+    d.nome=String(d.nome||"").trim().slice(0,160);
+    d.wa=fmtWhats(d.wa);
+    if(String(d.email||"").length>160) d.email="";
+  }
   d.cpf=digits(d.cpf);
   /* Avulsa nao cadastra nem atualiza cliente, nem na transacao. */
   var cliente=avulsa?null:upsertClientFromSale(d.nome,d.wa,d.email,d.cpf);
@@ -4048,7 +4257,7 @@ function doSellFirestore(ev,batch,d){
       codigo6:genCode6(ev.id,codigos6Gerados),
       token:genTokenUnico(tickets.map(function(x){return x.token;})),
       eventoId:ev.id,loteId:batch.id,
-      tipo:ui.sellType,comprador:d.nome,whatsapp:d.wa,email:d.email,cpf:d.cpf,clienteId:cliente?cliente.id:"",
+      tipo:ui.sellType,comprador:d.nome,whatsapp:d.wa,email:d.email,cpf:d.cpf,clienteId:clienteIdVenda(cliente),
       valor:valorUnit,pagamento:d.pag,
       vendedorId:fbAuthUser.uid,vendedorNome:me().nome,entradas:0,cancelado:false,
       status:"ativo",checkins:[],criadoEm:Date.now()};
@@ -4057,7 +4266,7 @@ function doSellFirestore(ev,batch,d){
   }
   var loteRef=fbDb.collection("lotes").doc(batch.id), tipo=ui.sellType;
   var evRef=fbDb.collection("eventos").doc(ev.id);
-  var precoEsperado=tipo==="cortesia"?0:round2(Number(batch["preco_"+tipo])||0);
+  var precoEsperado=tipo==="cortesia"?0:round2(numeroFlexivel(batch["preco_"+tipo]));
   var semCodigo6=false;
   function tentativaVenda(n){
     return fbDb.runTransaction(function(tx){
@@ -4067,10 +4276,10 @@ function doSellFirestore(ev,batch,d){
         return tx.get(loteRef);
       }).then(function(snap){
         if(!snap.exists) throw new Error("Lote não encontrado no Firestore.");
-        var lote=snap.data(), vendidos=Number(lote["vendidos_"+tipo])||0, total=Number(lote["qtd_"+tipo])||0;
+        var lote=snap.data(), vendidos=clampInteiro(lote["vendidos_"+tipo],0,100000), total=clampInteiro(lote["qtd_"+tipo],0,100000);
         if(lote.eventoId!==ev.id||lote.ativo!==true)
           throw new Error("Este lote não está ativo para este evento. Atualize a tela e escolha o lote de novo.");
-        var precoBanco=tipo==="cortesia"?0:round2(Number(lote["preco_"+tipo])||0);
+        var precoBanco=tipo==="cortesia"?0:round2(numeroFlexivel(lote["preco_"+tipo]));
         if(precoBanco!==precoEsperado)
           throw new Error("O preço deste lote mudou para "+money(precoBanco)+". Confira o valor com o comprador e gere a venda de novo.");
         if(vendidos+d.qtd>total) throw new Error(tipo==="cortesia"
@@ -4086,8 +4295,10 @@ function doSellFirestore(ev,batch,d){
           if(reservas.some(function(r){return r.exists;}))
             throw new Error("CODIGO6_COLISAO");
           var upd={}; upd["vendidos_"+tipo]=vendidos+d.qtd; tx.update(loteRef,upd);
-          if(!avulsa&&can("clientes"))
-            tx.set(fbDb.collection("clientes").doc(cliente.id),clienteDoc(cliente));
+          /* Cliente NAO entra nesta transacao: cadastro antigo fora
+             do esquema (criadoEm/criadoPor divergentes etc.) nao pode
+             derrubar a venda. Ele e gravado separado, depois que a
+             venda confirma. */
           tickets.forEach(function(t){
             var data=Object.assign({},t); delete data.id;
             tx.set(fbDb.collection("ingressos").doc(t.id),data);
@@ -4119,9 +4330,21 @@ function doSellFirestore(ev,batch,d){
   }
   tentativaVenda(0).then(function(){
     ui.sellDraft=null;
-    if(!avulsa&&can("clientes")){
-      lastSynced.clientes=lastSynced.clientes||{};
-      lastSynced.clientes[cliente.id]=JSON.stringify(clienteDoc(cliente));
+    if(!avulsa&&cliente&&can("clientes")){
+      /* Gravacao separada do cliente, sem poder desfazer a venda.
+         Marca como sincronizado antes do save() para a sincronizacao
+         geral nao reenviar o mesmo documento; se falhar, desmarca
+         para tentar de novo na proxima e avisa sem alarmar. */
+      var docCliente=clienteDoc(cliente);
+      if(clienteDocValido(docCliente)){
+        lastSynced.clientes=lastSynced.clientes||{};
+        lastSynced.clientes[cliente.id]=JSON.stringify(docCliente);
+        fbDb.collection("clientes").doc(cliente.id).set(docCliente)
+          .catch(function(){
+            if(lastSynced.clientes) delete lastSynced.clientes[cliente.id];
+            toast("Venda feita! Só o cadastro do cliente não sincronizou agora; ele tenta de novo na próxima sincronização.","err");
+          });
+      }
     }
     tickets.forEach(function(t){ state.tickets.push(t); });
     batch["vendidos_"+tipo]=(Number(batch["vendidos_"+tipo])||0)+d.qtd;
@@ -4152,7 +4375,7 @@ function doSellFirestore(ev,batch,d){
 /* ---- Check-in com transação (uso único; casal até 2) ---- */
 function doCheckinFirestore(t,qtd){
   var ref=fbDb.collection("ingressos").doc(t.id);
-  var chk={id:uid("chk"),ticketId:t.id,eventoId:t.eventoId,codigo:t.codigo,comprador:t.comprador,
+  var chk={id:uid("chk"),ticketId:t.id,eventoId:t.eventoId,codigo:t.codigo,comprador:String(t.comprador||"").slice(0,160)||"Cliente",
     tipo:t.tipo,porteiro:me().nome,porteiroId:fbAuthUser.uid,quando:Date.now(),resultado:"Liberado"};
   fbDb.runTransaction(function(tx){
     return tx.get(ref).then(function(snap){
