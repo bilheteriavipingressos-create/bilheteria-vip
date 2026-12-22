@@ -390,6 +390,13 @@ html[data-theme="dark"] .port-head{background:#17191D}
 .switch-row:last-child{border-bottom:0}
 .switch-row b{font-weight:600}
 .switch-row input[type=checkbox]{width:21px;height:21px;min-height:21px;accent-color:var(--accent);flex:none}
+.check-row{display:flex;gap:12px;align-items:center;width:100%;box-sizing:border-box;padding:13px 14px;margin:0 0 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);cursor:pointer;text-align:left}
+.check-row input[type=checkbox]{width:24px;height:24px;min-height:24px;accent-color:var(--accent);flex:none;margin:0}
+.check-row b{font-weight:700}
+.check-row.desabilitada{opacity:.55;cursor:default}
+.btn.validar{background:#15803D;color:#fff;border-color:#15803D;font-weight:700;min-height:52px}
+.btn.validar:hover{background:#166534;border-color:#166534}
+body.dark .btn.validar{background:#22C55E;color:#052E16;border-color:#22C55E}
 .modal-bg{position:fixed;inset:0;background:rgba(18,18,22,.55);z-index:80;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:18px}
 .modal{background:var(--panel);border-radius:18px;width:min(660px,100%);padding:24px;margin:auto;box-shadow:0 24px 60px rgba(0,0,0,.35)}
 .modal-usuario{max-height:calc(100dvh - 36px);overflow:auto;padding:20px 20px 0}
@@ -666,7 +673,8 @@ var ui = {view:"painel", menuOpen:false, menuCollapsed:false, sellType:"masculin
   formDraft:null, restaurarRascunho:false, portDraft:null, sellDraftLimpar:false,
   portPasso:"escolher", portIngressoId:null, portProcessando:false,
   portMostrarUltimas:false, portBloqueio:null, portLiberado:null,
-  sellCredito:"", creditosSemRegras:false};
+  sellCredito:"", creditosSemRegras:false, sellPagamento:"pix",
+  sellConfirmarPagamento:true, sellPrefsOperador:null};
 /* Perfil do operador confirmado NO Firestore (documento usuarios/{uid}).
    Sem isso, mesmo com login do Firebase Authentication, o banco recusa
    as gravações pelas regras — então o sistema NÃO se considera conectado
@@ -692,6 +700,55 @@ function escopoGuardado(chave,padrao){
 }
 ui.painelEscopo=escopoGuardado(ESCOPO_PAINEL_KEY,"ativos");
 ui.relatorioEscopo=escopoGuardado(ESCOPO_REL_KEY,"todos");
+/* Vendas por evento (2.50): selecao de Ingressos/Vendas salva
+   neste navegador; padrao Todos os eventos. */
+var INGRESSOS_EVENTO_KEY="bilheteriaVipIngressosEvento";
+try{ ui.ticketEvent=localStorage.getItem(INGRESSOS_EVENTO_KEY)||""; }catch(e){}
+function salvarTicketEvent(){
+  try{ localStorage.setItem(INGRESSOS_EVENTO_KEY,ui.ticketEvent||""); }catch(e){}
+}
+/* Confirmar pagamento antes de gerar (2.50): forma de pagamento
+   e caixa salvas por operador neste navegador, para o proximo
+   ingresso. Padrao na primeira vez: caixa MARCADA, porque Jackson
+   pediu a validacao; desmarcar uma vez fica lembrado. Nenhum dado
+   de cliente e salvo, so forma + caixa. */
+function vendaPrefsSufixo(){
+  var id=(state&&state.sessionUserId)||"local";
+  return String(id).replace(/[^A-Za-z0-9_-]/g,"_");
+}
+function carregarPrefsVenda(){
+  var sufixo=vendaPrefsSufixo();
+  if(ui.sellPrefsOperador===sufixo) return;
+  ui.sellPrefsOperador=sufixo;
+  try{
+    var pag=localStorage.getItem("bilheteriaVipVendaPagamento_"+sufixo);
+    ui.sellPagamento=(["pix","dinheiro","cartao"].indexOf(pag)>=0)?pag:"pix";
+    var conf=localStorage.getItem("bilheteriaVipVendaConfirmarPagamento_"+sufixo);
+    ui.sellConfirmarPagamento=(conf===null)?true:(conf==="1");
+  }catch(e){ ui.sellPagamento="pix"; ui.sellConfirmarPagamento=true; }
+}
+function salvarPrefsVenda(){
+  /* Nao recarrega antes de salvar: recarregar apagaria a escolha
+     atual da tela com o valor antigo guardado. */
+  ui.sellPrefsOperador=vendaPrefsSufixo();
+  try{
+    localStorage.setItem("bilheteriaVipVendaPagamento_"+ui.sellPrefsOperador,
+      (["pix","dinheiro","cartao"].indexOf(ui.sellPagamento)>=0)?ui.sellPagamento:"pix");
+    localStorage.setItem("bilheteriaVipVendaConfirmarPagamento_"+ui.sellPrefsOperador,
+      ui.sellConfirmarPagamento?"1":"0");
+  }catch(e){}
+}
+function precisaValidarPagamento(pag,valorAPagar){
+  return !!ui.sellConfirmarPagamento
+    && ["pix","dinheiro","cartao"].indexOf(pag)>=0
+    && (Number(valorAPagar)||0)>0.001;
+}
+function rotuloBotaoValidar(pag){
+  return pag==="pix"?"Pix recebido — validar e gerar"
+    :pag==="dinheiro"?"Dinheiro recebido — validar e gerar"
+    :pag==="cartao"?"Cartão aprovado — validar e gerar"
+    :"Pagamento confirmado — validar e gerar";
+}
 function eventoAtivo(e){ return !!e&&(e.status==="abertas"||e.status==="encerradas"); }
 function eventosAtivos(){ return state.events.filter(eventoAtivo); }
 function rotuloEventoEscopo(e){
@@ -1592,7 +1649,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.42</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.43</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -2509,6 +2566,7 @@ function exportClientsCsv(){
 /* ============ Venda ============ */
 function openEvents(){ return state.events.filter(function(e){return e.status==="abertas";}); }
 function viewVender(){
+  carregarPrefsVenda();
   if(!can("vender"))
     return '<div class="card empty"><p>Você não tem a permissão <b>Vender / gerar ingresso</b>. Peça ao administrador para liberar em Usuários.</p></div>';
   var evs=openEvents();
@@ -2530,7 +2588,7 @@ function viewVender(){
   /* Trocar Cortesia -> tipo pago: pagamento do rascunho nao pode
      ficar "cortesia" (previa presa em sem comissao). */
   var pagEfetivo=ehCortesia?"cortesia":
-    (["pix","dinheiro","cartao"].indexOf(draft.pag)>=0?draft.pag:"pix");
+    (["pix","dinheiro","cartao"].indexOf(draft.pag)>=0?draft.pag:ui.sellPagamento);
   var avulsa = !!ui.sellAvulsa;
   var tiposVenda = isAdmin()?ALL_TYPES:PAID_TYPES;
   var html='<div class="card section"><h3>'+(ehCortesia?(avulsa?"Emitir cortesia avulsa":"Emitir ingresso cortesia"):(avulsa?"Gerar ingresso avulso":"Gerar ingresso"))+'</h3>'+
@@ -2580,9 +2638,10 @@ function viewVender(){
     '<div class="field"><label>CPF'+(cfg.cpfObrigatorio?" *":" (opcional)")+'</label><input id="sell-cpf" value="'+esc(fmtCpf(draft.cpf||""))+'" inputmode="numeric" placeholder="000.000.000-00" oninput="maskCpfInput(this)"><div class="small muted">Com o CPF, a portaria encontra o ingresso pelo CPF se a pessoa chegar sem o QR Code.</div></div>';
   }
   html+='<div class="field"><label>Quantidade (máximo 10 por venda)</label><input id="sell-qtd" aria-label="Quantidade de ingressos" type="number" min="1" max="10" value="'+draftQtd+'" onchange="updateSellTotal()"><div class="small muted">Até 10 ingressos por venda. Para mais, faça outra venda.</div></div>'+
-    '<div class="field"><label>Forma de pagamento</label><select id="sell-pag" aria-label="Forma de pagamento" onchange="updateSellTotal()"'+(ehCortesia?" disabled":"")+'>'+
+    '<div class="field"><label>Forma de pagamento</label><select id="sell-pag" aria-label="Forma de pagamento" onchange="ui.sellPagamento=this.value;salvarPrefsVenda();updateSellTotal()"'+(ehCortesia?" disabled":"")+'>'+
       (ehCortesia?'<option value="cortesia" selected>Cortesia (grátis)</option>'
         :["pix","dinheiro","cartao"].map(function(p){return '<option value="'+p+'"'+(pagEfetivo===p?" selected":"")+'>'+PAY_LABEL[p]+"</option>";}).join(""))+'</select></div></div>'+
+    '<label class="check-row'+(ehCortesia?" desabilitada":"")+'"><input type="checkbox" id="sell-confirmar-pagamento" aria-label="Confirmar pagamento antes de gerar"'+(ui.sellConfirmarPagamento?" checked":"")+(ehCortesia?" disabled":"")+' onchange="ui.sellConfirmarPagamento=this.checked;salvarPrefsVenda()"><span><b>Confirmar pagamento antes de gerar</b><div class="small muted">'+(ehCortesia?"Cortesia não tem pagamento para confirmar: gera direto.":"Marcada: ao gerar, abre a validação e o ingresso só sai depois que você confirmar que recebeu. Desmarcada: gera direto. A forma de pagamento e esta caixa ficam salvas para o próximo ingresso.")+'</div></span></label>'+
     (ehCortesia?"":'<div class="field"><label>Crédito de ingresso não utilizado (opcional)</label>'+
       '<div class="row" style="flex-wrap:nowrap"><input id="sell-credito-busca" value="'+esc(draft.creditoBusca||"")+'" placeholder="Código CR-XXXXXX ou telefone do cliente" autocomplete="off" onkeydown="if(event.key===\'Enter\')consultarCreditoVenda()">'+
       '<button type="button" class="btn" onclick="consultarCreditoVenda()">Consultar crédito</button></div>'+
@@ -2843,7 +2902,81 @@ function genTokenUnico(evitarTokens){
 function clienteIdVenda(cliente){
   return (cliente&&String(cliente.id||"").length<=80)?cliente.id:"";
 }
-function doSell(){
+/* Validacao de pagamento (2.50): com a caixa marcada, gerar abre
+   esta caixa e NADA grava ainda; so o botao verde valida e gera
+   pelo caminho atual. Voltar fecha sem gravar e mantem o
+   preenchimento; erro ao gravar aparece aqui dentro, com o
+   formulario intacto atras. */
+var validacaoPagamentoAberta=false;
+function restaurarBotaoGerar(){
+  var b=$("sell-gerar");
+  if(b){ b.disabled=false;
+    b.textContent=b.getAttribute("data-rotulo")||"Gerar ingresso(s) com QR Code"; }
+}
+function fecharValidacaoPagamento(){
+  if(validacaoPagamentoAberta){ validacaoPagamentoAberta=false; closeModal(); }
+}
+function erroValidacaoPagamento(msg){
+  restaurarBotaoGerar();
+  if(!validacaoPagamentoAberta) return;
+  var caixa=$("validacao-pagamento-erro");
+  if(caixa){ caixa.style.display=""; caixa.textContent=msg; }
+  var btn=$("validacao-pagamento-confirmar");
+  if(btn){ btn.disabled=false;
+    btn.textContent=btn.getAttribute("data-rotulo")||btn.textContent; }
+  var voltar=$("validacao-pagamento-voltar");
+  if(voltar) voltar.disabled=false;
+}
+function voltarValidacaoPagamento(){
+  fecharValidacaoPagamento();
+  restaurarBotaoGerar();
+}
+function confirmarValidacaoPagamento(){
+  var btn=$("validacao-pagamento-confirmar");
+  if(!btn||btn.disabled) return;
+  btn.disabled=true; btn.textContent="Gerando… aguarde";
+  var voltar=$("validacao-pagamento-voltar");
+  if(voltar) voltar.disabled=true;
+  doSell(true);
+}
+function abrirValidacaoPagamento(d){
+  validacaoPagamentoAberta=true;
+  var instrucao=d.pag==="pix"
+    ? "Mostre o QR Code para o cliente pagar e confira o comprovante no seu banco. O ingresso só é gerado depois que você validar."
+    : d.pag==="dinheiro"
+    ? "Receba o dinheiro do cliente e confira o valor. O ingresso só é gerado depois que você validar."
+    : "Passe o cartão na maquininha e espere aprovar. O ingresso só é gerado depois que você validar.";
+  var pixHtml="";
+  if(d.pag==="pix"){
+    var p=montarPixVenda(d.ev,ui.sellType,d.qtd,d.valorLiquido,[],
+      d.avulsa?(d.waAvulsa?d.wa:""):d.wa);
+    pixHtml=p?pixCardHtml(p,false)
+      : '<div class="notice" style="margin-bottom:14px"><span class="dot"></span><div>Não consegui montar o QR Pix agora: confira a chave Pix em Configurações. Só valide depois de confirmar o recebimento no seu banco.</div></div>';
+  }
+  $("modal-root").innerHTML='<div class="modal-bg"><div class="modal" role="dialog" aria-label="Confirmar pagamento">'+
+    '<h3 style="font-size:1.25rem;margin-bottom:8px">Confirmar pagamento</h3>'+
+    '<p class="muted" style="margin-bottom:14px">'+esc(instrucao)+'</p>'+
+    '<div class="card" style="padding:14px;margin-bottom:14px">'+
+    '<div><b>'+esc(d.ev.nome)+'</b> <span class="muted small">'+esc(fmtDT(d.ev.inicio))+'</span></div>'+
+    '<div style="margin-top:6px">'+d.qtd+' × '+esc(TYPE_LABEL[ui.sellType]||ui.sellType)+
+    (d.qtd>1?' ('+d.qtd+' ingressos)':"")+'</div>'+
+    '<div style="margin-top:6px">'+(d.avulsa
+      ? "Venda avulsa (sem cliente)"+(d.waAvulsa?' · WhatsApp '+esc(fmtWhats(d.waAvulsa)):"")
+      : "Cliente: <b>"+esc(d.nome)+"</b>")+'</div>'+
+    '<div style="margin-top:6px">Forma de pagamento: <b>'+esc(PAY_LABEL[d.pag]||d.pag)+'</b></div>'+
+    (d.creditoAplicadoTotal>0
+      ? '<div class="small muted" style="margin-top:6px">Total '+money(d.valorTotal)+' · crédito abate '+money(d.creditoAplicadoTotal)+'</div>'
+      : "")+
+    '<div style="margin-top:10px;font-size:1.6rem;font-weight:800;color:var(--accent)">A receber: '+money(d.valorLiquido)+'</div>'+
+    '</div>'+pixHtml+
+    '<div id="validacao-pagamento-erro" class="notice" style="display:none;margin-bottom:14px"><span class="dot"></span><div></div></div>'+
+    '<div class="row" style="flex-wrap:nowrap;gap:10px">'+
+    '<button type="button" class="btn ghost" id="validacao-pagamento-voltar" style="flex:1" onclick="voltarValidacaoPagamento()">Voltar — ainda não pagou</button>'+
+    '<button type="button" class="btn validar" id="validacao-pagamento-confirmar" data-rotulo="'+esc(rotuloBotaoValidar(d.pag))+'" style="flex:1" onclick="confirmarValidacaoPagamento()">'+esc(rotuloBotaoValidar(d.pag))+'</button>'+
+    '</div></div></div>';
+  afterRender();
+}
+function doSell(jaValidado){
   if(travaBusy("venda","Aguarde: a venda anterior ainda está sendo gerada...")) return;
   /* Feedback no clique (2.23): primeiro toque nunca silencioso. */
   var btnGerar=$("sell-gerar");
@@ -2857,21 +2990,22 @@ function doSell(){
         toast("Ainda gerando a venda no banco... aguarde, não toque em Gerar de novo.","err");
     },10000);
     refreshPerfilConfigServidor(true).then(function(){
-      try{ doSellInterno(); }
-      catch(e){ clearTimeout(avisoDemora); liberaBusy("venda"); toast("Venda não concluída: "+fsErr(e),"fixo"); }
+      try{ doSellInterno(jaValidado); }
+      catch(e){ clearTimeout(avisoDemora); liberaBusy("venda"); erroValidacaoPagamento("Venda não concluída: "+fsErr(e)); toast("Venda não concluída: "+fsErr(e),"fixo"); }
     })
     .catch(function(e){
       clearTimeout(avisoDemora);
       liberaBusy("venda");
+      erroValidacaoPagamento("Venda não concluída: "+fsErr(e));
       toast("Venda não concluída: "+fsErr(e),"fixo");
     });
     return;
   }
-  try{ doSellInterno(); }
-  catch(e){ liberaBusy("venda"); toast("Venda não concluída: "+(e&&e.message||e),"fixo"); }
+  try{ doSellInterno(jaValidado); }
+  catch(e){ liberaBusy("venda"); erroValidacaoPagamento("Venda não concluída: "+(e&&e.message||e)); toast("Venda não concluída: "+(e&&e.message||e),"fixo"); }
 }
-function doSellInterno(){
-  var falhaVenda=function(m){ liberaBusy("venda"); return toast(m,"fixo"); };
+function doSellInterno(jaValidado){
+  var falhaVenda=function(m){ liberaBusy("venda"); erroValidacaoPagamento(m); return toast(m,"fixo"); };
   if(!can("vender")) return falhaVenda("Você não tem a permissão Vender / gerar ingresso.");
   var batch=batchById(ui.sellBatchId), ev=eventById(ui.sellEventId), cfg=state.config;
   if(!ev||!batch) return falhaVenda("Escolha evento e lote ativo.","err");
@@ -2942,6 +3076,21 @@ function doSellInterno(){
   if(r<qtd) return falhaVenda(ui.sellType==="cortesia"
     ? "Cortesias esgotadas neste lote: restam apenas "+r+" cortesia(s). Aumente a quantidade de cortesias em Eventos, se for o caso."
     : "Restam apenas "+r+" ingresso(s) "+TYPE_LABEL[ui.sellType]+" neste lote.","err");
+  /* Validacao de pagamento (2.50): caixa marcada e valor a pagar
+     maior que zero — nada grava ainda; abre a validacao (Pix ja
+     com QR do total) e so o botao verde chama doSell(true). */
+  if(["pix","dinheiro","cartao"].indexOf(pag)>=0){
+    ui.sellPagamento=pag; salvarPrefsVenda();
+  }
+  if(!jaValidado&&precisaValidarPagamento(pag,valorLiquido)){
+    liberaBusy("venda");
+    restaurarBotaoGerar();
+    abrirValidacaoPagamento({ev:ev,batch:batch,qtd:qtd,pag:pag,
+      valorTotal:valorTotal,creditoAplicadoTotal:creditoAplicadoTotal,
+      valorLiquido:valorLiquido,avulsa:avulsa,nome:nome,wa:wa,
+      waAvulsa:waAvulsa});
+    return;
+  }
   if(fsMode()){ doSellFirestore(ev,batch,{nome:nome,wa:wa,email:email,cpf:cpf,qtd:qtd,pag:pag,valorTotal:valorTotal,avulsa:avulsa,
     credito:creditoAplicadoTotal>0?{codigo:creditoSel.credito.codigo,aplicadoTotal:creditoAplicadoTotal}:null}); return; }
   /* Avulsa nao cadastra nem atualiza cliente. Sem a permissao
@@ -2994,7 +3143,7 @@ function doSellInterno(){
     audit("Emitiu cortesia", qtd+"x Cortesia para "+nome+" ("+ev.nome+", lote "+batch.nome+", emitida pelo administrador "+me().nome+")");
   else
     audit("Gerou ingresso", qtd+"x "+TYPE_LABEL[ui.sellType]+" para "+nome+" ("+ev.nome+", "+pagLabel(pag)+", "+money(valorTotal)+(creditoAplicadoTotal>0?", crédito "+creditoSel.credito.codigo+" abatido "+money(creditoAplicadoTotal)+", a pagar "+money(valorLiquido):"")+(commTotal>0?", comissão "+money(commTotal):"")+")");
-  save(); render(); ui.sellDraftLimpar=false;
+  save(); fecharValidacaoPagamento(); render(); ui.sellDraftLimpar=false;
   setTimeout(function(){ liberaBusy("venda"); },700);
   toast(avulsa
     ? (ui.sellType==="cortesia"
@@ -3771,16 +3920,34 @@ function renderPublicTicket(t){
 function viewIngressos(){
   if(!can("verTodasVendas")&&!can("verPropriasVendas"))
     return '<div class="card empty"><p>Você não tem permissão para ver ingressos/vendas.</p></div>';
+  /* Evento salvo que sumiu volta para Todos ANTES de filtrar. */
+  if(ui.ticketEvent&&state.events.length&&!eventById(ui.ticketEvent)){
+    ui.ticketEvent=""; salvarTicketEvent();
+  }
   var list=visibleTickets().slice().sort(function(a,b){return b.criadoEm-a.criadoEm;});
   list=list.filter(function(t){
     if(ui.ticketEvent && t.eventoId!==ui.ticketEvent) return false;
     if(ui.ticketStatus && ticketStatus(t)!==ui.ticketStatus) return false;
     return ticketMatchesSearch(t,ui.ticketSearch);
   });
-  var html='<div class="card section"><div class="grid3">'+
+  /* Vendas por evento (2.50): caixa de selecao no topo, largura
+     total; padrao Todos os eventos, escolha salva neste navegador
+     e evento que sumiu volta para Todos. Filtra o ja carregado,
+     sem leitura nova. */
+  var eventosOrdenados=state.events.slice().sort(function(a,b){
+    var ativoA=eventoAtivo(a), ativoB=eventoAtivo(b);
+    if(ativoA!==ativoB) return ativoA?-1:1;
+    return String(a.inicio||"").localeCompare(String(b.inicio||""));
+  });
+  var html='<div class="card section">'+
+    '<div class="field"><label>Evento:</label><select aria-label="Evento" onchange="ui.ticketEvent=this.value;salvarTicketEvent();ui.ticketLimit=30;render()"><option value="">Todos os eventos</option>'+
+      eventosOrdenados.map(function(e){
+        var rotulo=e.nome+(e.inicio?" — "+fmtDT(e.inicio):"")
+          +(e.status==="encerrado"?" (encerrado)":e.status==="cancelado"?" (cancelado)":"");
+        return '<option value="'+esc(e.id)+'"'+(ui.ticketEvent===e.id?" selected":"")+'>'+esc(rotulo)+'</option>';
+      }).join("")+'</select></div>'+
+    '<div class="grid2">'+
     '<div class="field"><label>Buscar (nome sem acento, código, WhatsApp ou CPF)</label><input id="tk-search" value="'+esc(ui.ticketSearch)+'" placeholder="Digite para buscar" oninput="ui.ticketSearch=this.value;ui.ticketLimit=30;agendarRefreshTicketList()"></div>'+
-    '<div class="field"><label>Evento</label><select onchange="ui.ticketEvent=this.value;ui.ticketLimit=30;render()"><option value="">Todos os eventos</option>'+
-      state.events.map(function(e){return '<option value="'+esc(e.id)+'"'+(ui.ticketEvent===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+'</select></div>'+
     '<div class="field"><label>Status</label><select onchange="ui.ticketStatus=this.value;ui.ticketLimit=30;render()"><option value="">Todos</option>'+
       [["ativo","ativo"],["parcial","parcial"],["utilizado","utilizado"],["cancelado","cancelado"],["devolvido","devolvido (parcial)"],["credito","virou crédito"]].map(function(s){return '<option value="'+s[0]+'"'+(ui.ticketStatus===s[0]?" selected":"")+'>'+s[1]+'</option>';}).join("")+'</select></div></div>'+
     '<div id="ticket-list">'+ticketListHtml(list)+'</div></div>';
@@ -5163,7 +5330,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.42",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.43",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
@@ -6915,11 +7082,12 @@ function doSellFirestore(ev,batch,d){
     doSellFirestoreInterno(ev,batch,d);
   }).catch(function(e){
     liberaBusy("venda");
+    erroValidacaoPagamento("Venda não concluída: "+((e&&e.mensagemUsuario)||(e&&e.message)||fsErr(e)));
     toast("Venda não concluída: "+((e&&e.mensagemUsuario)||(e&&e.message)||fsErr(e)),"fixo");
   });
 }
 function doSellFirestoreInterno(ev,batch,d){
-  function falha(m){ liberaBusy("venda"); toast(m,"fixo"); }
+  function falha(m){ liberaBusy("venda"); erroValidacaoPagamento(m); toast(m,"fixo"); }
   if(!can("vender")) return falha("Você não tem a permissão Vender / gerar ingresso.");
   if((ui.sellType==="cortesia"||d.pag==="cortesia")&&!isAdmin())
     return falha("Ingresso cortesia só pode ser emitido pelo administrador. Vendedor e porteiro não emitem cortesia.");
@@ -7166,7 +7334,7 @@ function doSellFirestoreInterno(ev,batch,d){
       audit("Emitiu cortesia",qtdFeita+"x Cortesia para "+d.nome+" ("+ev.nome+", lote "+batch.nome+", emitida pelo administrador "+me().nome+")");
     else
       audit("Gerou ingresso",qtdFeita+"x "+TYPE_LABEL[tipo]+" para "+d.nome+" ("+ev.nome+", "+pagLabel(d.pag)+", "+money(valorFeito)+(aplicadoFeito>0?", crédito "+d.credito.codigo+" abatido "+money(aplicadoFeito)+", a pagar "+money(liquidoFeito):"")+(commTotal>0?", comissão "+money(commTotal):"")+")");
-    save(); render(); ui.sellDraftLimpar=false;
+    save(); fecharValidacaoPagamento(); render(); ui.sellDraftLimpar=false;
     setTimeout(function(){ liberaBusy("venda"); },700);
     if(semCodigo6) toast("Venda feita sem o código de 6 dígitos: abra o sistema como administrador e atualize, ou imprima/veja o ingresso para regularizar.","err");
     if(semPublico) toast("Venda feita, mas o ingresso virtual público não foi criado no banco. O QR/código da portaria funciona; o administrador regulariza o público ao abrir o sistema.","err");
@@ -7190,6 +7358,9 @@ function doSellFirestoreInterno(ev,batch,d){
   }).catch(function(e){
     if(gravados.length){ finalizarVenda(gravados,e); return; }
     liberaBusy("venda");
+    erroValidacaoPagamento("Venda não concluída (etapa "+etapa
+      +(semCodigo6?", sem código de 6 dígitos":"")
+      +(semPublico?", sem ingresso público":"")+"): "+fsErr(e));
     toast("Venda não concluída (etapa "+etapa
       +(semCodigo6?", sem código de 6 dígitos":"")
       +(semPublico?", sem ingresso público":"")+"): "+fsErr(e),"fixo");
