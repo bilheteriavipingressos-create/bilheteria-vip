@@ -333,6 +333,52 @@ tr:last-child td{border-bottom:0}
 .check-result.ok .big{color:var(--green-text)}
 .check-result.warn .big{color:var(--yellow-text)}
 .check-result.err .big{color:var(--red-text)}
+.port-head{background:#202329;color:#fff;border-radius:14px;padding:14px 16px;margin-bottom:12px}
+html[data-theme="dark"] .port-head{background:#17191D}
+.port-head .row{justify-content:space-between;align-items:center}
+.port-head h3{margin:0;font-size:1.35rem;color:#fff}
+.port-passo{color:#FFB27A;font-weight:700}
+.port-dots{display:flex;gap:7px;margin-top:8px}
+.port-dots i{width:11px;height:11px;border-radius:50%;background:#6B7280;display:block}
+.port-dots i.on{background:var(--accent)}
+.port-evento{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+.port-evento .row{justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.port-opcao{display:flex;align-items:center;gap:14px;width:100%;text-align:left;min-height:84px;
+  padding:16px;border-radius:16px;border:1px solid var(--line-strong,var(--line));
+  background:var(--card);color:var(--text);cursor:pointer;margin:6px 0;font:inherit}
+.port-opcao.destaque{background:var(--accent);border-color:var(--accent);color:#fff}
+.port-opcao .circulo{width:54px;height:54px;border-radius:50%;flex:none;display:flex;
+  align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent-text)}
+.port-opcao.destaque .circulo{background:#fff}
+.port-opcao .circulo svg{width:28px;height:28px}
+.port-opcao b{font-size:1.25rem;display:block}
+.port-opcao span{color:var(--muted);font-size:.95rem}
+.port-opcao.destaque span{color:#FFE3CF}
+.port-cliente{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.port-cliente .topo{display:flex;gap:13px;align-items:center}
+.port-cliente .circulo{width:58px;height:58px;border-radius:50%;flex:none;display:flex;
+  align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent-text)}
+.port-cliente .circulo svg{width:38px;height:38px}
+.port-cliente .nome{font-size:1.45rem;font-weight:800;line-height:1.15;overflow-wrap:anywhere}
+.port-selo{display:block;text-align:center;font-weight:800;font-size:1rem;border-radius:99px;
+  padding:11px 12px;margin-top:10px}
+.port-selo.verde{background:var(--green-soft);color:var(--green-text)}
+.port-selo.amarelo{background:var(--yellow-soft);color:var(--yellow-text)}
+.port-selo.vermelho{background:var(--red-soft);color:var(--red-text)}
+.port-liberar{width:100%;min-height:64px;font-size:1.2rem;font-weight:800;border-radius:14px;
+  border:0;background:var(--green);color:#fff;cursor:pointer;margin:6px 0}
+.port-liberar:disabled{opacity:.55;cursor:wait}
+.port-grande{width:100%;min-height:56px;font-size:1.05rem;margin:6px 0}
+.port-resultado{text-align:center;padding:26px 16px}
+.port-check{width:112px;height:112px;border-radius:50%;background:var(--green);color:#fff;
+  display:flex;align-items:center;justify-content:center;margin:0 auto 16px}
+.port-check svg{width:64px;height:64px}
+.port-x{width:76px;height:76px;border-radius:50%;background:var(--red);color:#fff;
+  display:flex;align-items:center;justify-content:center;margin:0 auto 14px}
+.port-x.warn{background:var(--yellow)}
+.port-x svg{width:40px;height:40px}
+.port-card-resultado{background:var(--bg);border:1px solid var(--line);border-radius:12px;
+  padding:13px;margin:8px 0}
 #reader{max-width:440px;margin:0 auto;border-radius:14px;overflow:hidden}
 #reader video{border-radius:14px}
 .perm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:9px}
@@ -618,6 +664,8 @@ var ui = {view:"painel", menuOpen:false, menuCollapsed:false, sellType:"masculin
   sellDraft:null, sellAvulsa:false, migrationErrors:null, lastSyncErrorAt:0, lastPix:null,
   busy:{}, exclusoesPendentes:{}, configServidorConfirmada:false, configSyncPendente:false,
   formDraft:null, restaurarRascunho:false, portDraft:null, sellDraftLimpar:false,
+  portPasso:"escolher", portIngressoId:null, portProcessando:false,
+  portMostrarUltimas:false, portBloqueio:null, portLiberado:null,
   sellCredito:"", creditosSemRegras:false};
 /* Perfil do operador confirmado NO Firestore (documento usuarios/{uid}).
    Sem isso, mesmo com login do Firebase Authentication, o banco recusa
@@ -1544,7 +1592,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.41</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.42</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -3875,6 +3923,73 @@ function stopScanner(){
   if(scanner){ var s=scanner; scanner=null; ui.scannerOn=false;
     try{ s.stop().then(function(){ try{s.clear();}catch(e){} }).catch(function(){}); }catch(e){} }
 }
+/* Check-in didatico (2.42): 1 escolher como o cliente chegou
+   (QR / codigo / nome), 2 conferir e liberar, 3 liberado.
+   Busca, camera e confirmacao sao os mesmos de antes; nenhuma
+   leitura nova por trocar de tela (contador/ultimas vem do que
+   os listeners ja carregaram). A pagina web NAO tem fila
+   offline: o aviso continua dizendo isso, sem prometer o que
+   so o aplicativo faz. */
+var PORT_ICONES={
+  qr:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M7 12h10"/></svg>',
+  teclado:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M5 5h.01M12 5h.01M19 5h.01M5 12h.01M12 12h.01M19 12h.01M5 19h.01M12 19h.01M19 19h.01"/></svg>',
+  busca:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>',
+  check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>',
+  x:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>'
+};
+function portNome(t){ return isAvulso(t)?"Venda avulsa":(String(t.comprador||"").trim()||"Cliente"); }
+function portEntradasEvento(ev){
+  return state.tickets.filter(function(t){return t.eventoId===ev.id&&!t.cancelado;})
+    .reduce(function(soma,t){return soma+Math.max(0,Number(t.entradas)||0);},0);
+}
+function portCabecalho(titulo,passo){
+  return '<div class="port-head"><div class="row"><h3>'+esc(titulo)+'</h3>'+
+    '<span class="port-passo">'+passo+' de 3</span></div><div class="port-dots">'+
+    [1,2,3].map(function(i){return '<i class="'+(i<=passo?"on":"")+'"></i>';}).join("")+
+    '</div></div>';
+}
+function portCaixaEvento(ev,evs,selecionavel){
+  var html='<div class="port-evento"><div class="row"><label style="margin:0">Evento</label>'+
+    (ev&&can("verContador")?'<span class="badge gold">Entraram: '+portEntradasEvento(ev)+'</span>':"")+'</div>';
+  if(selecionavel){
+    html+='<select style="margin-top:8px" onchange="ui.portariaEventId=this.value;ui.portPasso=\'escolher\';ui.portIngressoId=null;ui.checkResult=null;ui.pendingCasal=null;render()">'+
+      (evs.length?evs.map(function(e){return '<option value="'+esc(e.id)+'"'+(e.id===ui.portariaEventId?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join(""):'<option value="">Nenhum evento cadastrado</option>')+
+      '</select>';
+  }else if(ev){
+    html+='<div style="font-weight:700;font-size:1.05rem;margin-top:4px">'+esc(ev.nome)+' · '+esc(fmtDT(ev.inicio))+'</div>';
+  }
+  return html+'</div>';
+}
+function portIr(passo){ ui.portPasso=passo; ui.portProcessando=false; render(); window.scrollTo(0,0); }
+function portVoltar(){ stopScanner(); ui.portIngressoId=null; ui.portBloqueio=null; ui.checkResult=null; ui.pendingCasal=null; portIr("escolher"); }
+function portConferir(id){
+  var t=state.tickets.find(function(x){return x.id===id;});
+  if(!t) return toast("Ingresso não encontrado. Atualize a lista e tente de novo.","err");
+  ui.portIngressoId=t.id; ui.portBloqueio=null; portIr("conferir");
+}
+function portBloquear(kind,titulo,detalhe){
+  ui.portBloqueio={kind:kind,titulo:titulo,detalhe:detalhe};
+  ui.portProcessando=false; ui.pendingCasal=null;
+  beep(false); portIr("bloqueio");
+}
+function portLiberar(id){
+  if(ui.portProcessando) return;
+  var t=state.tickets.find(function(x){return x.id===id;});
+  if(!t) return;
+  var max=t.tipo==="casal"?2:1;
+  var qtd=(t.tipo==="casal"&&state.config.casalEntradasSeparadas)
+    ?1:Math.max(1,max-(Number(t.entradas)||0));
+  ui.portProcessando=true; render();
+  doCheckin(t,qtd);
+}
+function portMostrarLiberado(t,aviso){
+  var max=t.tipo==="casal"?2:1;
+  ui.portLiberado={nome:portNome(t),
+    tipo:isCortesia(t)?"Cortesia":tipoLabel(t.tipo),
+    entradas:Number(t.entradas)||0,max:max,quando:Date.now(),aviso:aviso||""};
+  ui.portProcessando=false; ui.pendingCasal=null; ui.checkResult=null;
+  beep(true); portIr("liberado");
+}
 function viewPortaria(){
   if(!can("checkin")&&!can("buscarIngresso"))
     return '<div class="card empty"><p>Você não tem permissão de portaria (check-in/busca). Peça ao administrador para liberar em Usuários.</p></div>';
@@ -3882,40 +3997,43 @@ function viewPortaria(){
   if(!evs.some(function(e){return e.id===ui.portariaEventId;}))
     ui.portariaEventId = evs.length ? (evs.find(function(e){return e.status==="abertas";})||evs[0]).id : "";
   var ev=eventById(ui.portariaEventId);
-  var html='<div class="card section"><div class="field"><label>Evento na portaria</label>'+
-    '<select onchange="ui.portariaEventId=this.value;ui.checkResult=null;ui.pendingCasal=null;render()">'+
-    (evs.length?evs.map(function(e){return '<option value="'+esc(e.id)+'"'+(e.id===ui.portariaEventId?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join(""):'<option value="">Nenhum evento cadastrado</option>')+
-    '</select></div>';
-  /* Check-in (2.41, correcao de Jackson): Evento -> campo
-     dedicado do codigo numerico (teclado numerico) + botao
-     proprio -> busca geral (CPF/WhatsApp/e-mail/nome) ->
-     resultados de cada bloco logo abaixo dele -> QR Code. */
   var buscaCompleta=state.config.buscaManual && can("buscarIngresso");
-  if(buscaCompleta || can("checkin")){
-    html+='<div class="field" style="margin-top:14px"><label>Código de 6 dígitos</label>'+
-      '<input id="port-codigo" autocomplete="off" inputmode="numeric" pattern="[0-9]*" maxlength="6" value="'+esc((ui.portDraft&&ui.portDraft.codigo)||"")+'" placeholder="Digite o código de 6 dígitos" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,6)" onkeydown="if(event.key===\'Enter\')portBuscarCodigo()">'+
-      '<button class="btn primary" style="width:100%;margin-top:10px" onclick="portBuscarCodigo()">Buscar pelo código</button></div>'+
-      (buscaCompleta?'<div id="port-results-codigo">'+((ui.portDraft&&ui.portDraft.resultadosCodigo)||"")+'</div>':"");
+  if(!ev) return '<div class="card empty"><p>Nenhum evento para a portaria. Cadastre um evento para liberar entradas.</p></div>';
+
+  if(ui.portPasso==="conferir"){
+    var t=state.tickets.find(function(x){return x.id===ui.portIngressoId;});
+    if(t) return portViewConferir(t,ev,evs);
+    ui.portPasso="escolher";
   }
-  if(buscaCompleta){
-    html+='<div class="field" style="margin-top:14px"><label>Buscar ingresso</label>'+
-      '<input id="port-busca" autocomplete="off" value="'+esc((ui.portDraft&&ui.portDraft.busca)||"")+'" placeholder="CPF, WhatsApp, e-mail ou nome" onkeydown="if(event.key===\'Enter\')portBuscarUnico()">'+
-      '<button class="btn primary" style="width:100%;margin-top:10px" onclick="portBuscarUnico()">Buscar</button></div>'+
-      '<div id="port-results">'+((ui.portDraft&&ui.portDraft.resultados)||"")+'</div>';
-  }
+  if(ui.portPasso==="liberado"&&ui.portLiberado)
+    return portViewLiberado(ev,evs);
+  if(ui.portPasso==="bloqueio"&&ui.portBloqueio)
+    return portViewBloqueio(ev,evs,buscaCompleta);
+  if(ui.portPasso==="codigo"||ui.portPasso==="busca")
+    return portViewBuscar(ev,evs,buscaCompleta,ui.portPasso==="codigo");
+
+  /* Tela 1: escolher como o cliente chegou. */
+  var html='<div class="card section">'+portCabecalho("Liberar cliente",1)+
+    portCaixaEvento(ev,evs,true)+
+    '<h3 style="margin:4px 0 2px;font-size:1.35rem">Como o cliente chegou?</h3>'+
+    '<p class="muted" style="margin:0 0 8px">Toque em uma opção:</p>';
   if(can("checkin")){
-    html+='<div style="text-align:center;margin-top:14px"><label style="display:block;text-align:left;font-weight:600;margin-bottom:6px">QR Code</label><div id="reader"></div>'+
-      '<button class="btn primary" id="scan-btn" style="padding:14px 26px;margin-top:14px;width:100%" onclick="toggleScanner()">Ler QR Code com a câmera</button>'+
-      '<p class="small muted">Aponte a câmera para o QR Code do ingresso virtual do comprador.</p></div>';
+    html+='<button class="port-opcao destaque" onclick="toggleScanner()">'+
+      '<span class="circulo">'+PORT_ICONES.qr+'</span><span><b>Ler QR Code</b>'+
+      '<span>Aponte a câmera ao ingresso</span></span></button>'+
+      '<div id="reader"></div>'+
+      (ui.scannerOn?'<button class="btn port-grande" id="scan-btn" onclick="toggleScanner()">Parar câmera</button>':"");
   }
-  if(ev && can("verContador")){
-    html+='<div class="stats" style="margin:14px 0 4px">'+ALL_TYPES.map(function(tp){
-      var vend=state.tickets.filter(function(t){return t.eventoId===ev.id&&!t.cancelado&&(tp==="cortesia"?isCortesia(t):(t.tipo===tp&&!isCortesia(t)));});
-      var ent=vend.reduce(function(s,t){return s+t.entradas;},0);
-      var pessoas=vend.length*(tp==="casal"?2:1);
-      return '<div class="stat"><div class="ic-wrap">'+ICONS.vender+'</div><div class="num">'+ent+'<span class="small muted"> / '+pessoas+'</span></div><div class="lbl">Entradas '+TYPE_LABEL[tp]+' ('+vend.length+' ingresso(s))</div></div>';
-    }).join("")+'</div>';
-  }
+  if(buscaCompleta||can("checkin"))
+    html+='<button class="port-opcao" onclick="portIr(\'codigo\')">'+
+      '<span class="circulo">'+PORT_ICONES.teclado+'</span><span><b>Digitar código</b>'+
+      '<span>6 dígitos · teclado de números</span></span></button>';
+  if(buscaCompleta)
+    html+='<button class="port-opcao" onclick="portIr(\'busca\')">'+
+      '<span class="circulo">'+PORT_ICONES.busca+'</span><span><b>Buscar pelo nome</b>'+
+      '<span>Nome, CPF, WhatsApp, e-mail</span></span></button>';
+  if(!can("checkin")&&!buscaCompleta)
+    html+='<div class="notice"><span class="dot"></span><div>Seu perfil não tem permissão de portaria. Peça ao administrador para liberar em Usuários.</div></div>';
   var semNet=(typeof navigator!=="undefined"&&navigator.onLine===false)
     ||(bancoLigado()&&!fsMode());
   html+='<div class="notice" style="margin-top:14px"><span class="dot"></span><div>'+
@@ -3923,29 +4041,120 @@ function viewPortaria(){
       ? '<b>Portaria web sem conexão agora:</b> <span class="muted">esta página <b>não tem fila offline</b> e não confirma entrada sem o banco. <b>Use o aplicativo da Bilheteria VIP no celular para a portaria offline</b> ou restabeleça a internet antes de liberar.</span>'
       : '<b>Portaria web:</b> <span class="muted">o check-in só confirma com internet/banco — esta página <b>não tem fila offline</b>. Se a conexão cair na festa, <b>use o aplicativo da Bilheteria VIP no celular</b>.</span>')+
     '</div></div>';
-  html+='<div id="check-area">'+checkResultHtml()+'</div>';
+  if(can("verContador")){
+    html+='<div class="stats" style="margin:14px 0 4px">'+ALL_TYPES.map(function(tp){
+      var vend=state.tickets.filter(function(x){return x.eventoId===ev.id&&!x.cancelado&&(tp==="cortesia"?isCortesia(x):(x.tipo===tp&&!isCortesia(x)));});
+      var ent=vend.reduce(function(soma,x){return soma+(Number(x.entradas)||0);},0);
+      var pessoas=vend.length*(tp==="casal"?2:1);
+      return '<div class="stat"><div class="ic-wrap">'+ICONS.vender+'</div><div class="num">'+ent+'<span class="small muted"> / '+pessoas+'</span></div><div class="lbl">Entradas '+TYPE_LABEL[tp]+' ('+vend.length+' ingresso(s))</div></div>';
+    }).join("")+'</div>';
+  }
   html+='</div>';
   var recentes=state.checkins.filter(function(c){return c.eventoId===ui.portariaEventId;}).slice(0,10);
   if(recentes.length){
-    html+='<div class="card section"><h3>Últimas entradas</h3><div class="table-wrap"><table><tr><th>Hora</th><th>Comprador</th><th>Tipo</th><th>Porteiro</th><th>Resultado</th></tr>'+
-      recentes.map(function(c){return '<tr><td>'+fmtTime(c.quando)+'</td><td><b>'+esc(c.comprador)+'</b><div class="small muted">'+esc(c.codigo)+'</div></td>'+
-      '<td>'+tipoLabel(c.tipo)+'</td><td>'+esc(c.porteiro)+'</td><td>'+esc(c.resultado)+'</td></tr>';}).join("")+'</table></div></div>';
+    html+='<button class="btn port-grande" onclick="ui.portMostrarUltimas=!ui.portMostrarUltimas;render()">'+
+      (ui.portMostrarUltimas?"Esconder últimas entradas":"Últimas entradas ("+recentes.length+")")+'</button>';
+    if(ui.portMostrarUltimas)
+      html+='<div class="card section"><h3>Últimas entradas</h3><div class="table-wrap"><table><tr><th>Hora</th><th>Comprador</th><th>Tipo</th><th>Porteiro</th><th>Resultado</th></tr>'+
+        recentes.map(function(c){return '<tr><td>'+fmtTime(c.quando)+'</td><td><b>'+esc(c.comprador)+'</b><div class="small muted">'+esc(c.codigo)+'</div></td>'+
+        '<td>'+tipoLabel(c.tipo)+'</td><td>'+esc(c.porteiro)+'</td><td>'+esc(c.resultado)+'</td></tr>';}).join("")+'</table></div></div>';
   }
   return html;
 }
-function checkResultHtml(){
-  var r=ui.checkResult; if(!r) return "";
-  var html='<div class="check-result '+r.kind+'"><div class="big">'+r.titulo+'</div>'+
-    '<div style="margin-top:6px">'+r.detalhe+'</div>';
-  if(ui.pendingCasal){
-    html+='<div class="row" style="justify-content:center;margin-top:16px">'+
-      '<button class="btn primary" onclick="confirmCasal(1)">Entrou 1 pessoa</button>'+
-      '<button class="btn" onclick="confirmCasal(2)">Entraram os dois</button></div>'+
-      '<p class="small muted" style="margin-top:8px">Se entrar só um, o mesmo QR Code libera a segunda pessoa depois.</p>';
+function portViewBuscar(ev,evs,buscaCompleta,porCodigo){
+  var html='<div class="card section">'+
+    portCabecalho(porCodigo?"Digitar código":"Buscar pelo nome",1)+
+    portCaixaEvento(ev,evs,false)+
+    '<button class="btn port-grande" onclick="portVoltar()">Voltar</button>';
+  if(porCodigo){
+    html+='<div class="field"><label>Digite o código de 6 dígitos do ingresso:</label>'+
+      '<input id="port-codigo" autocomplete="off" inputmode="numeric" pattern="[0-9]*" maxlength="6" style="font-size:1.5rem;text-align:center;min-height:56px" value="'+esc((ui.portDraft&&ui.portDraft.codigo)||"")+'" placeholder="Digite o código de 6 dígitos" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,6)" onkeydown="if(event.key===\'Enter\')portBuscarCodigo()">'+
+      '<button class="btn primary port-grande" onclick="portBuscarCodigo()">Buscar pelo código</button></div>'+
+      (buscaCompleta?'<div id="port-results-codigo">'+((ui.portDraft&&ui.portDraft.resultadosCodigo)||"")+'</div>':"");
+  }else{
+    html+='<div class="field"><label>Digite o nome, CPF, WhatsApp ou e-mail do comprador:</label>'+
+      '<input id="port-busca" autocomplete="off" style="font-size:1.05rem;min-height:54px" value="'+esc((ui.portDraft&&ui.portDraft.busca)||"")+'" placeholder="Nome, CPF, WhatsApp ou e-mail" onkeydown="if(event.key===\'Enter\')portBuscarUnico()">'+
+      '<button class="btn primary port-grande" onclick="portBuscarUnico()">Buscar</button></div>'+
+      '<div id="port-results">'+((ui.portDraft&&ui.portDraft.resultados)||"")+'</div>';
   }
   return html+'</div>';
 }
-function refreshCheckArea(){ var el=$("check-area"); if(el) el.innerHTML=checkResultHtml(); }
+function portViewConferir(t,evSelecionado,evs){
+  var e=eventById(t.eventoId);
+  var max=t.tipo==="casal"?2:1;
+  var entradas=Math.max(0,Number(t.entradas)||0);
+  var outro=t.eventoId!==ui.portariaEventId;
+  var bloqueio=null;
+  if(outro) bloqueio="Ingresso de outro evento: "+esc(e?e.nome:"")+". Não liberar nesta portaria.";
+  else if(t.cancelado) bloqueio="Ingresso cancelado. Não liberar.";
+  else if(t.status==="devolvido") bloqueio="Ingresso devolvido. Não liberar.";
+  else if(t.status==="credito") bloqueio="Ingresso convertido em crédito"+(t.creditoGeradoCodigo?" "+esc(t.creditoGeradoCodigo):"")+". Não liberar.";
+  else if(eventoFimPassado(e)) bloqueio="Evento encerrado"+(e&&e.fim?" em "+esc(fmtDT(e.fim)):"")+". Não liberar.";
+  else if(entradas>=max){
+    var ultimo=t.checkins&&t.checkins.length?t.checkins[t.checkins.length-1]:null;
+    bloqueio="Já entrou"+(ultimo?" às "+esc(fmtTime(ultimo.quando)):"")+". Não liberar de novo.";
+  }
+  var tipoIco=isCortesia(t)?"cortesia":t.tipo;
+  var html='<div class="card section">'+portCabecalho("Confira e libere",2)+
+    portCaixaEvento(evSelecionado,evs,false)+
+    '<div class="port-cliente"><div class="topo"><span class="circulo">'+
+    (TYPE_ICONS[tipoIco]||TYPE_ICONS.masculino)+'</span><div>'+
+    '<div class="nome">'+esc(portNome(t))+'</div>'+
+    '<div class="muted">Ingresso '+(isCortesia(t)?"Cortesia":esc(tipoLabel(t.tipo)))+
+    (codigo6Valido(t.codigo6)?' · código '+esc(t.codigo6):"")+' · '+esc(t.codigo)+'</div>'+
+    (!isAvulso(t)?'<div class="small muted">CPF '+esc(maskCpfDisplay(t.cpf))+'</div>'
+      :(whatsExibicao(t)?'<div class="small muted">WhatsApp '+esc(fmtWhats(whatsExibicao(t)))+'</div>':""))+
+    '</div></div>';
+  if(bloqueio){
+    html+='<span class="port-selo vermelho">'+bloqueio+'</span>';
+  }else{
+    html+='<span class="port-selo '+(entradas===0?"verde":"amarelo")+'">'+
+      (entradas===0?"Ainda não entrou":"Falta 1 pessoa do casal")+'</span>';
+    if(max===2)
+      html+='<span class="port-selo amarelo">Entrada '+(entradas+1)+' de 2 · falta '+(2-entradas)+(2-entradas===1?" pessoa":" pessoas")+'</span>';
+  }
+  html+='</div>';
+  if(!bloqueio&&can("checkin"))
+    html+='<button class="port-liberar" '+(ui.portProcessando?"disabled":"")+
+      ' onclick="portLiberar('+jsArg(t.id)+')">'+
+      (ui.portProcessando?"Liberando…":"LIBERAR ENTRADA")+'</button>';
+  else if(!bloqueio)
+    html+='<div class="notice"><span class="dot"></span><div>Seu perfil pode buscar, mas não liberar entrada. Chame quem tem permissão de check-in.</div></div>';
+  html+='<button class="btn port-grande" onclick="portVoltar()">Não é esse cliente — voltar</button></div>';
+  return html;
+}
+function portViewBloqueio(ev,evs,buscaCompleta){
+  var b=ui.portBloqueio;
+  var html='<div class="card section">'+portCabecalho("Confira e libere",2)+
+    portCaixaEvento(ev,evs,false)+
+    '<div class="check-result '+(b.kind==="warn"?"warn":"err")+' port-resultado">'+
+    '<div class="port-x'+(b.kind==="warn"?" warn":"")+'">'+PORT_ICONES.x+'</div>'+
+    '<div class="big">'+esc(b.titulo)+'</div>'+
+    '<div style="margin-top:8px;font-size:1.05rem">'+b.detalhe+'</div></div>'+
+    '<button class="btn primary port-grande" onclick="portVoltar()">Voltar e tentar outro cliente</button>';
+  if(buscaCompleta)
+    html+='<button class="btn port-grande" onclick="ui.portBloqueio=null;portIr(\'busca\')">Buscar pelo nome</button>';
+  return html+'</div>';
+}
+function portViewLiberado(ev,evs){
+  var l=ui.portLiberado;
+  var html='<div class="card section">'+portCabecalho("Liberado!",3)+
+    portCaixaEvento(ev,evs,false)+
+    '<div class="port-resultado"><div class="port-check">'+PORT_ICONES.check+'</div>'+
+    '<div style="font-size:1.75rem;font-weight:800;color:var(--green-text)">Entrada liberada!</div>'+
+    '<div style="font-size:1.4rem;font-weight:800;margin-top:6px;overflow-wrap:anywhere">'+esc(l.nome)+'</div>'+
+    '<div class="muted">'+esc(l.tipo)+(l.max===2?' · entrada '+l.entradas+' de 2':"")+
+    ' · às '+esc(fmtTime(l.quando))+'</div>';
+  if(l.max===2&&l.entradas<2)
+    html+='<span class="port-selo amarelo" style="max-width:340px;margin-left:auto;margin-right:auto">Falta 1 pessoa do casal</span>';
+  if(l.aviso)
+    html+='<span class="port-selo amarelo" style="max-width:440px;margin-left:auto;margin-right:auto">'+esc(l.aviso)+'</span>';
+  html+='</div><button class="btn primary port-grande" style="min-height:62px;font-size:1.2rem" onclick="portVoltar()">Próximo cliente</button>'+
+    '<p class="small muted" style="text-align:center">Volta para a tela de escolher</p></div>';
+  return html;
+}
+function checkResultHtml(){ return ""; }
+function refreshCheckArea(){ render(); }
 function beep(ok){
   if(state.config.portariaVibrar && navigator.vibrate) navigator.vibrate(ok?[90]:[160,60,160]);
   if(!state.config.portariaSom) return;
@@ -3959,6 +4168,7 @@ function beep(ok){
 function toggleScanner(){
   if(!can("checkin")) return toast("Você não tem a permissão de check-in com câmera.","err");
   if(ui.scannerOn){ stopScanner(); render(); return; }
+  ui.portPasso="escolher";
   if(!window.Html5Qrcode){ toast("Leitor de QR Code não carregou. Use o código manual abaixo.","err"); return; }
   scanner=new Html5Qrcode("reader");
   ui.scannerOn=true;
@@ -4015,24 +4225,25 @@ function findTicket(raw){
 function portTicketRow(t){
   var b=batchById(t.loteId), e=eventById(t.eventoId), outro=t.eventoId!==ui.portariaEventId;
   var tipo=isCortesia(t)?"Cortesia":(tipoLabel(t.tipo)||t.tipo);
-  return '<tr><td><b>'+esc(t.comprador)+'</b>'+
-    '<div class="small muted">'+(codigo6Valido(t.codigo6)?'código <b>'+esc(t.codigo6)+'</b> · ':"")+esc(t.codigo)+(isAvulso(t)?(whatsExibicao(t)?' · WhatsApp '+esc(fmtWhats(whatsExibicao(t))):' · venda avulsa, sem telefone'):' · CPF '+esc(maskCpfDisplay(t.cpf)))+'</div>'+
-    (outro?'<div style="margin-top:4px"><span class="badge yellow">Outro evento: '+esc(e?e.nome:"")+'</span></div>':"")+'</td>'+
-    '<td>'+esc(tipo)+'<div class="small muted">'+esc(b?b.nome:"")+'</div></td>'+
-    '<td>'+statusBadge(t)+
-    (eventoFimPassado(e)?'<div style="margin-top:4px"><span class="badge red">Evento encerrado</span></div>':"")+'</td>'+
-    '<td>'+(can("checkin")&&(ticketStatus(t)==="ativo"||ticketStatus(t)==="parcial")&&!eventoFimPassado(e)?'<button class="btn small primary" onclick="processCheckin('+jsArg(t.codigo)+')">Confirmar entrada</button>':"")+'</td></tr>';
+  return '<div class="port-card-resultado"><div class="row between" style="flex-wrap:wrap;gap:8px">'+
+    '<b style="font-size:1.1rem">'+esc(portNome(t))+'</b>'+statusBadge(t)+
+    (eventoFimPassado(e)?'<span class="badge red">Evento encerrado</span>':"")+'</div>'+
+    '<div class="small muted">'+esc(tipo)+(b?' · '+esc(b.nome):"")+
+    (codigo6Valido(t.codigo6)?' · código <b>'+esc(t.codigo6)+'</b>':"")+' · '+esc(t.codigo)+
+    (isAvulso(t)?(whatsExibicao(t)?' · WhatsApp '+esc(fmtWhats(whatsExibicao(t))):' · venda avulsa, sem telefone'):' · CPF '+esc(maskCpfDisplay(t.cpf)))+'</div>'+
+    (outro?'<div style="margin-top:4px"><span class="badge yellow">Outro evento: '+esc(e?e.nome:"")+'</span></div>':"")+
+    '<button class="btn primary port-grande" onclick="portConferir('+jsArg(t.id)+')">É esse cliente</button></div>';
 }
 function portResultsHtml(list){
-  /* Ingressos do evento selecionado primeiro; os de outro evento vao
-     depois, identificados, para o porteiro nao liberar na portaria errada. */
+  /* Ingressos do evento selecionado primeiro; os de outro evento
+     depois, identificados. Um resultado so vai direto conferir. */
   list=list.slice().sort(function(a,b){
     var oa=a.eventoId===ui.portariaEventId?0:1, ob=b.eventoId===ui.portariaEventId?0:1;
     if(oa!==ob) return oa-ob;
     return (b.criadoEm||0)-(a.criadoEm||0);
   }).slice(0,12);
-  return '<div class="table-wrap"><table><tr><th>Comprador</th><th>Tipo / Lote</th><th>Situação</th><th></th></tr>'+
-    list.map(portTicketRow).join("")+'</table></div>';
+  if(list.length===1){ setTimeout(function(){ portConferir(list[0].id); },0); return ""; }
+  return list.map(portTicketRow).join("");
 }
 /* Busca geral da portaria (2.41): detecta o formato digitado.
    Mesma deteccao do app (BuscaPortaria.java). */
@@ -4084,7 +4295,7 @@ function portBuscarCodigo(){
   var el=$("port-results-codigo"); if(!el) return;
   var list=state.tickets.filter(function(t){return t.codigo6===q;});
   el.innerHTML=list.length ? portResultsHtml(list)
-    : '<p class="muted small">Nenhum ingresso encontrado para o código “'+esc(q)+'”. Confira os 6 dígitos ou peça o QR Code.</p>';
+    : '<p class="muted">Não achei. Confira o código ou tente pelo QR Code.</p>';
 }
 function portBuscarUnico(){
   var campo=$("port-busca"); if(!campo) return;
@@ -4114,57 +4325,20 @@ function portBuscarUnico(){
     }
   });
   el.innerHTML=list.length ? portResultsHtml(list)
-    : '<p class="muted small">Nenhum ingresso encontrado para “'+esc(q)+'”. Confira o que foi digitado ou peça o código do ingresso.</p>';
+    : '<p class="muted">Não achei. Confira o nome ou tente pelo QR Code.</p>';
 }
 function processCheckin(raw){
   if(!can("checkin")) return toast("Você não tem a permissão de check-in na portaria.","err");
   var t=findTicket(raw);
   ui.pendingCasal=null;
   if(!t){
-    ui.checkResult={kind:"err",titulo:"INVÁLIDO",detalhe:"Este QR Code/código não existe no sistema. Não liberar."};
-    beep(false); refreshCheckArea(); return;
+    portBloquear("err","Não achei",
+      "Este QR Code/código não foi encontrado. Confira o código ou busque pelo nome.");
+    return;
   }
-  var e=eventById(t.eventoId);
-  if(ui.portariaEventId && t.eventoId!==ui.portariaEventId){
-    ui.checkResult={kind:"err",titulo:"OUTRO EVENTO",detalhe:"<b>"+esc(t.comprador)+"</b> — ingresso do evento <b>"+esc(e?e.nome:"")+"</b>. Não liberar nesta portaria."+cpfPortariaHtml(t)};
-    beep(false); refreshCheckArea(); return;
-  }
-  if(t.cancelado){
-    ui.checkResult={kind:"err",titulo:"CANCELADO",detalhe:"Ingresso <b>"+esc(t.codigo)+"</b> de <b>"+esc(t.comprador)+"</b> foi cancelado. Não liberar."+cpfPortariaHtml(t)};
-    beep(false); refreshCheckArea(); return;
-  }
-  if(t.status==="devolvido"||t.status==="credito"){
-    ui.checkResult={kind:"err",
-      titulo:t.status==="credito"?"VIROU CRÉDITO":"DEVOLVIDO",
-      detalhe:"Ingresso <b>"+esc(t.codigo)+"</b> de <b>"+esc(t.comprador)+"</b> "+
-        (t.status==="credito"
-          ? "foi convertido em crédito"+(t.creditoGeradoCodigo?" <b>"+esc(t.creditoGeradoCodigo)+"</b>":"")+" para a próxima compra."
-          : "teve devolução parcial registrada.")+
-        " Não liberar."+cpfPortariaHtml(t)};
-    beep(false); refreshCheckArea(); return;
-  }
-  if(eventoFimPassado(e)){
-    ui.checkResult={kind:"err",titulo:"EVENTO ENCERRADO",
-      detalhe:"<b>"+esc(t.comprador)+"</b> — o evento <b>"+esc(e.nome)+"</b> já encerrou"+
-        (e.fim?" (fim em "+fmtDT(e.fim)+")":"")+
-        ". Entrada não registrada. Não liberar."+cpfPortariaHtml(t)};
-    beep(false); refreshCheckArea(); return;
-  }
-  var max=t.tipo==="casal"?2:1;
-  if(t.entradas>=max){
-    var first=t.checkins&&t.checkins[0];
-    ui.checkResult={kind:"warn",titulo:"JÁ UTILIZADO",
-      detalhe:"<b>"+esc(t.comprador)+"</b> ("+tipoLabel(t.tipo)+") já entrou"+
-      (first?" às <b>"+fmtTime(first.quando)+"</b>, liberado por "+esc(first.porteiro):"")+". Não liberar de novo."+cpfPortariaHtml(t)};
-    beep(false); refreshCheckArea(); return;
-  }
-  if(t.tipo==="casal" && t.entradas===0 && state.config.casalEntradasSeparadas){
-    ui.pendingCasal=t.id;
-    ui.checkResult={kind:"ok",titulo:"INGRESSO CASAL",
-      detalhe:"<b>"+esc(t.comprador)+"</b> — vale para 2 pessoas. Quantas entraram agora?"+cpfPortariaHtml(t)};
-    beep(true); refreshCheckArea(); return;
-  }
-  doCheckin(t, max-t.entradas);
+  /* 2.42: QR/codigo abre a tela de conferir; bloqueios aparecem
+     la, sem botao de liberar. */
+  portConferir(t.id);
 }
 function confirmCasal(qtd){
   var t=state.tickets.find(function(x){return x.id===ui.pendingCasal;});
@@ -4174,11 +4348,11 @@ function confirmCasal(qtd){
   var restante=(t.tipo==="casal"?2:1)-(Number(t.entradas)||0);
   var fimPassou=eventoFimPassado(eventById(t.eventoId));
   if(t.cancelado||t.status==="devolvido"||t.status==="credito"||fimPassou||restante<=0){
-    ui.checkResult={kind:"warn",titulo:t.cancelado?"CANCELADO":(t.status==="credito"?"VIROU CRÉDITO":t.status==="devolvido"?"DEVOLVIDO":fimPassou?"EVENTO ENCERRADO":"JÁ UTILIZADO"),
-      detalhe:"<b>"+esc(t.comprador)+"</b> — "+(fimPassou&&!t.cancelado&&t.status!=="devolvido"&&t.status!=="credito"
+    portBloquear("warn",t.cancelado?"Cancelado":(t.status==="credito"?"Virou crédito":t.status==="devolvido"?"Devolvido":fimPassou?"Evento encerrado":"Já utilizado"),
+      "<b>"+esc(portNome(t))+"</b> — "+(fimPassou&&!t.cancelado&&t.status!=="devolvido"&&t.status!=="credito"
         ? "o evento já encerrou. Entrada não registrada."
-        : "este ingresso não tem entrada restante.")+" Não liberar."+cpfPortariaHtml(t)};
-    beep(false); refreshCheckArea(); return;
+        : "este ingresso não tem entrada restante.")+" Não liberar."+cpfPortariaHtml(t));
+    return;
   }
   doCheckin(t,Math.min(Math.max(1,qtd||1),restante));
 }
@@ -4187,29 +4361,30 @@ function doCheckin(t,qtd,opts){
   if(travaBusy("checkin","Aguarde: o check-in anterior ainda está sendo confirmado...")) return;
   function prosseguir(){
     /* Revalida com perfil/permissao frescos e estado atual. */
-    if(manual?!podeCheckinManual():!can("checkin")){ liberaBusy("checkin"); return toast(manual?"Você não tem permissão para check-in manual.":"Você não tem a permissão de check-in na portaria.","err"); }
+    if(manual?!podeCheckinManual():!can("checkin")){ liberaBusy("checkin"); ui.portProcessando=false; render(); return toast(manual?"Você não tem permissão para check-in manual.":"Você não tem a permissão de check-in na portaria.","err"); }
     var atual=state.tickets.find(function(x){return x.id===t.id;})||t;
     var restante=(atual.tipo==="casal"?2:1)-(Number(atual.entradas)||0);
     var fimPassou=!manual&&eventoFimPassado(eventById(atual.eventoId));
     if(atual.cancelado||atual.status==="devolvido"||atual.status==="credito"||fimPassou||restante<=0){
-      liberaBusy("checkin");
-      ui.checkResult={kind:"warn",titulo:atual.cancelado?"CANCELADO":(atual.status==="credito"?"VIROU CRÉDITO":atual.status==="devolvido"?"DEVOLVIDO":fimPassou?"EVENTO ENCERRADO":"JÁ UTILIZADO"),
-        detalhe:"<b>"+esc(atual.comprador)+"</b> — "+(fimPassou&&!atual.cancelado&&atual.status!=="devolvido"&&atual.status!=="credito"
+      liberaBusy("checkin"); ui.portProcessando=false;
+      if(manual){ toast("Este ingresso não tem entrada restante.","err"); render(); return; }
+      portBloquear("warn",atual.cancelado?"Cancelado":(atual.status==="credito"?"Virou crédito":atual.status==="devolvido"?"Devolvido":fimPassou?"Evento encerrado":"Já utilizado"),
+        "<b>"+esc(portNome(atual))+"</b> — "+(fimPassou&&!atual.cancelado&&atual.status!=="devolvido"&&atual.status!=="credito"
           ? "o evento já encerrou. Entrada não registrada."
-          : "este ingresso não tem entrada restante.")+" Não liberar."+cpfPortariaHtml(atual)};
-      beep(false); refreshCheckArea(); return;
+          : "este ingresso não tem entrada restante.")+" Não liberar."+cpfPortariaHtml(atual));
+      return;
     }
     qtd=Math.min(Math.max(1,qtd||1),restante);
-    if(exigeBanco("fazer check-in")){ liberaBusy("checkin"); return; }
+    if(exigeBanco("fazer check-in")){ liberaBusy("checkin"); ui.portProcessando=false; render(); return; }
     if(fsMode()){ doCheckinFirestore(atual,qtd,manual); return; }
     doCheckinLocal(atual,qtd,manual);
   }
   if(fsMode()){
     refreshPerfilConfigServidor().then(prosseguir).catch(function(e){
-      liberaBusy("checkin");
-      ui.checkResult={kind:"err",titulo:"SEM CONFIRMAÇÃO",
-        detalhe:"Não consegui confirmar com o banco, então <b>não liberei</b>. A portaria web não tem fila offline: use o aplicativo no celular ou restabeleça a internet. ("+esc(fsErr(e))+")"};
-      beep(false); refreshCheckArea();
+      liberaBusy("checkin"); ui.portProcessando=false;
+      if(manual){ toast("Não consegui confirmar com o banco: "+fsErr(e),"err"); render(); return; }
+      portBloquear("err","Não liberou",
+        "Não consegui confirmar com o banco, então <b>não liberei</b>. A portaria web não tem fila offline: use o aplicativo no celular ou restabeleça a internet. ("+esc(fsErr(e))+")");
     });
     return;
   }
@@ -4231,10 +4406,8 @@ function doCheckinLocal(t,qtd,manual){
     toast("Entrada marcada: "+t.comprador+" ("+t.entradas+" de "+(t.tipo==="casal"?2:1)+")"+(parcial?" — falta 1 pessoa do casal, o botão repete.":"."));
     return;
   }
-  ui.checkResult={kind:"ok",titulo:"LIBERADO",
-    detalhe:"<b style='font-size:1.25rem'>"+esc(t.comprador)+"</b><br>"+(isCortesia(t)?"<b>CORTESIA</b>":tipoLabel(t.tipo))+" · "+esc((eventById(t.eventoId)||{}).nome||"")+cpfPortariaHtml(t)+
-    (parcial?"<br><b>Entrada parcial:</b> falta 1 pessoa do casal — o mesmo QR Code ou o CPF libera depois.":"")};
-  beep(true); save(); render(); liberaBusy("checkin");
+  save(); liberaBusy("checkin");
+  portMostrarLiberado(t,"");
 }
 </script>
 <script>
@@ -4990,7 +5163,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.41",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.42",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
@@ -7073,31 +7246,29 @@ function doCheckinFirestore(t,qtd,manual){
       toast("Entrada marcada: "+t.comprador+" ("+t.entradas+" de "+(t.tipo==="casal"?2:1)+")"+(parcial?" — falta 1 pessoa do casal, o botão repete.":".")+(semPublico?" Aviso: o ingresso virtual público não atualizou no banco.":""));
       return;
     }
-    ui.checkResult={kind:"ok",titulo:"LIBERADO",
-      detalhe:"<b style='font-size:1.25rem'>"+esc(t.comprador)+"</b><br>"+(isCortesia(t)?"<b>CORTESIA</b>":tipoLabel(t.tipo))+" · "+esc((eventById(t.eventoId)||{}).nome||"")+cpfPortariaHtml(t)+
-      (parcial?"<br><b>Entrada parcial:</b> falta 1 pessoa do casal — o mesmo QR Code ou o CPF libera depois.":"")+
-      (semPublico?"<br><b>Aviso:</b> o ingresso virtual público não atualizou no banco; a entrada vale do mesmo jeito.":"")};
-    beep(true); save(); render(); liberaBusy("checkin");
+    save(); liberaBusy("checkin");
+    portMostrarLiberado(t,semPublico
+      ? "Aviso: o ingresso virtual público não atualizou no banco; a entrada vale do mesmo jeito."
+      : "");
   }).catch(function(e){
-    liberaBusy("checkin");
+    liberaBusy("checkin"); ui.portProcessando=false;
     if(e.message==="JA_UTILIZADO"){
       var first=t.checkins&&t.checkins[0];
       if(manual){ toast("Ingresso já utilizado: entrada já registrada.","err"); render(); }
-      else{ ui.checkResult={kind:"warn",titulo:"JÁ UTILIZADO",
-        detalhe:"<b>"+esc(t.comprador)+"</b> ("+tipoLabel(t.tipo)+") já entrou"+(first?" às <b>"+fmtTime(first.quando)+"</b>, liberado por "+esc(first.porteiro):"")+". Não liberar de novo."};
-      beep(false); refreshCheckArea(); }
+      else portBloquear("warn","Já entrou",
+        "<b>"+esc(portNome(t))+"</b> ("+esc(tipoLabel(t.tipo))+") já entrou"+(first?" às <b>"+esc(fmtTime(first.quando))+"</b>, liberado por "+esc(first.porteiro):"")+". Não liberar de novo.");
     }else if(e.message==="CANCELADO"){
       if(manual){ toast("Ingresso cancelado não pode fazer check-in.","err"); render(); }
-      else{ ui.checkResult={kind:"err",titulo:"CANCELADO",detalhe:"Ingresso <b>"+esc(t.codigo)+"</b> foi cancelado. Não liberar."};
-      beep(false); refreshCheckArea(); }
+      else portBloquear("err","Cancelado","Ingresso <b>"+esc(t.codigo)+"</b> foi cancelado. Não liberar.");
     }else if(e.message==="EVENTO_ENCERRADO"){
-      ui.checkResult={kind:"err",titulo:"EVENTO ENCERRADO",detalhe:"<b>"+esc(t.comprador)+"</b> — o evento já encerrou. Entrada não registrada. Não liberar."};
-      beep(false); refreshCheckArea();
+      if(manual){ toast("Evento encerrado.","err"); render(); }
+      else portBloquear("err","Evento encerrado","<b>"+esc(portNome(t))+"</b> — o evento já encerrou. Entrada não registrada. Não liberar.");
     }else if(e.message==="DEVOLVIDO_CREDITO"){
       if(manual){ toast("Ingresso devolvido/convertido em crédito não pode fazer check-in.","err"); render(); }
-      else{ ui.checkResult={kind:"err",titulo:"DEVOLVIDO / CRÉDITO",detalhe:"Ingresso <b>"+esc(t.codigo)+"</b> de <b>"+esc(t.comprador)+"</b> teve devolução parcial ou virou crédito. Não liberar."};
-      beep(false); refreshCheckArea(); }
-    }else toast("Check-in não concluído: "+fsErr(e),"err");
+      else portBloquear("err","Devolvido / crédito","Ingresso <b>"+esc(t.codigo)+"</b> de <b>"+esc(portNome(t))+"</b> teve devolução parcial ou virou crédito. Não liberar.");
+    }else if(manual){ toast("Check-in não concluído: "+fsErr(e),"err"); render(); }
+    else portBloquear("err","Não liberou",
+      "O banco não confirmou a entrada, então <b>não liberei</b>. Confira a internet e tente de novo. ("+esc(fsErr(e))+")");
   });
 }
 function cancelTicketFirestore(t,motivo){
