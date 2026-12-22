@@ -564,8 +564,8 @@ if(state.sessionUserId&&!state.sessionAt) state.sessionAt=1;
 
 var ui = {view:"painel", menuOpen:false, menuCollapsed:false, sellType:"masculino", sellEventId:"", sellBatchId:"",
   ticketSearch:"", ticketEvent:"", ticketStatus:"", ticketLimit:30, portariaEventId:"", lastGenerated:[],
-  editingUserId:"", editingEventId:"", reportEventId:"", checkResult:null, pendingCasal:null, scannerOn:false,
-  commEventId:"", commSellerId:"", commInicio:"", commFim:"", commStatus:"", painelCommEventId:"atual",
+  editingUserId:"", editingEventId:"", checkResult:null, pendingCasal:null, scannerOn:false,
+  commSellerId:"", commInicio:"", commFim:"", commStatus:"",
   clientSearch:"", clientDivulgFilter:"", editingClientId:"", divulgEventId:"", sellClientId:"",
   firebaseStatus:null, adminExists:false, probingFirebase:false, activatingFirestore:false,
   sellDraft:null, sellAvulsa:false, migrationErrors:null, lastSyncErrorAt:0, lastPix:null,
@@ -576,6 +576,128 @@ var ui = {view:"painel", menuOpen:false, menuCollapsed:false, sellType:"masculin
    as gravações pelas regras — então o sistema NÃO se considera conectado
    nem tenta vender/sincronizar: ele guia para concluir o login do banco. */
 var fbProfileOk=false, fbProfileUid="";
+
+/* ============ Escopo por evento (2.21) ============
+   Painel e Relatorios mostram um recorte de eventos, sem apagar
+   nem mover nada no banco: "ativos" (padrao do Painel), "todos"
+   (padrao dos Relatorios, para nao esconder comissao pendente
+   antiga) ou um evento pelo id. Evento ATIVO = vendas abertas ou
+   encerradas; ENCERRADO = arquivado (sai do padrao do Painel e
+   continua acessivel pelo seletor); rascunho e cancelado tambem
+   ficam fora dos ativos. Arquivar e so o status "encerrado" que
+   ja existe: nenhum campo novo, nenhuma migracao. A escolha fica
+   so neste navegador (localStorage), separada Painel x Relatorios;
+   se o evento escolhido sumir, volta ao padrao da tela. */
+var ESCOPO_PAINEL_KEY="bilheteriaVipPainelEscopo";
+var ESCOPO_REL_KEY="bilheteriaVipRelatorioEscopo";
+function escopoGuardado(chave,padrao){
+  try{ var v=localStorage.getItem(chave); if(v) return v; }catch(e){}
+  return padrao;
+}
+ui.painelEscopo=escopoGuardado(ESCOPO_PAINEL_KEY,"ativos");
+ui.relatorioEscopo=escopoGuardado(ESCOPO_REL_KEY,"todos");
+function eventoAtivo(e){ return !!e&&(e.status==="abertas"||e.status==="encerradas"); }
+function eventosAtivos(){ return state.events.filter(eventoAtivo); }
+function rotuloEventoEscopo(e){
+  return e.nome+(e.status==="encerrado"?" (arquivado)":e.status==="cancelado"?" (cancelado)":"");
+}
+function escopoEfetivo(valor,padrao){
+  if(valor==="ativos"||valor==="todos") return valor;
+  if(valor&&eventById(valor)) return valor;
+  return padrao;
+}
+function definirEscopoPainel(v,semRender){
+  ui.painelEscopo=(v==="ativos"||v==="todos"||eventById(v))?v:"ativos";
+  try{ localStorage.setItem(ESCOPO_PAINEL_KEY,ui.painelEscopo); }catch(e){}
+  if(!semRender) render();
+}
+function definirEscopoRelatorio(v,semRender){
+  ui.relatorioEscopo=(v==="ativos"||v==="todos"||eventById(v))?v:"todos";
+  try{ localStorage.setItem(ESCOPO_REL_KEY,ui.relatorioEscopo); }catch(e){}
+  if(!semRender) render();
+}
+function escopoPainelAtual(){
+  var ef=escopoEfetivo(ui.painelEscopo,"ativos");
+  /* Evento escolhido sumiu: volta ao padrao e guarda. Com a lista
+     ainda vazia (sincronizacao nao chegou) nao apaga a escolha. */
+  if(ef!==ui.painelEscopo&&state.events.length) definirEscopoPainel(ef,true);
+  return ef;
+}
+function escopoRelatorioAtual(){
+  var ef=escopoEfetivo(ui.relatorioEscopo,"todos");
+  if(ef!==ui.relatorioEscopo&&state.events.length) definirEscopoRelatorio(ef,true);
+  return ef;
+}
+function eventosNoEscopo(escopo){
+  if(escopo==="todos") return state.events.slice();
+  if(escopo==="ativos") return eventosAtivos();
+  var e=eventById(escopo); return e?[e]:[];
+}
+function noEscopo(escopo,eventoId){
+  if(escopo==="todos") return true;
+  if(escopo==="ativos") return eventoAtivo(eventById(eventoId));
+  return eventoId===escopo;
+}
+function filtrarEscopo(lista,escopo){
+  if(escopo==="todos") return (lista||[]).slice();
+  return (lista||[]).filter(function(x){ return noEscopo(escopo,x&&x.eventoId); });
+}
+function escopoRotulo(escopo){
+  if(escopo==="ativos") return "Eventos ativos";
+  if(escopo==="todos") return "Todos os eventos";
+  var e=eventById(escopo); return e?rotuloEventoEscopo(e):"Eventos ativos";
+}
+function escopoDescricao(escopo){
+  if(escopo==="ativos")
+    return "Só eventos com vendas abertas ou encerradas. Evento encerrado (arquivado), rascunho e cancelado ficam fora.";
+  if(escopo==="todos")
+    return "Histórico completo, incluindo eventos arquivados e cancelados.";
+  var e=eventById(escopo);
+  if(e&&e.status==="encerrado") return "Evento arquivado: números e relatórios preservados, sem vendas novas.";
+  if(e&&e.status==="cancelado") return "Evento cancelado: números preservados para consulta.";
+  return "Somente este evento.";
+}
+function escopoSelectHtml(escopo,fn,aria){
+  var evs=state.events.slice().sort(function(a,b){return (a.inicio||"")<(b.inicio||"")?-1:1;});
+  return '<select aria-label="'+esc(aria)+'" onchange="'+fn+'(this.value)">'+
+    '<option value="ativos"'+(escopo==="ativos"?" selected":"")+'>Eventos ativos</option>'+
+    '<option value="todos"'+(escopo==="todos"?" selected":"")+'>Todos os eventos</option>'+
+    evs.map(function(e){
+      return '<option value="'+esc(e.id)+'"'+(escopo===e.id?" selected":"")+'>'+esc(rotuloEventoEscopo(e))+'</option>';
+    }).join("")+'</select>';
+}
+function escopoCardHtml(escopo,fn,aria){
+  return '<div class="card section"><div class="grid2" style="align-items:end">'+
+    '<div class="field" style="margin:0"><label>Mostrar:</label>'+escopoSelectHtml(escopo,fn,aria)+'</div>'+
+    '<div class="field" style="margin:0"><label>Escopo</label>'+
+    '<div class="small muted" style="min-height:46px;display:flex;align-items:center">'+esc(escopoDescricao(escopo))+'</div></div>'+
+    '</div></div>';
+}
+/* Clientes nomeados distintos dos ingressos validos do escopo:
+   venda avulsa (sem cliente) nao conta; a mesma pessoa com varios
+   ingressos conta uma vez (clienteId, senao WhatsApp, e-mail ou
+   nome, nessa ordem). */
+function clientesDistintos(ingressosValidos){
+  var vistos={}, total=0;
+  (ingressosValidos||[]).forEach(function(t){
+    if(!t||t.cancelado||isAvulso(t)) return;
+    var chave="", wa=normWhats(t.whatsapp);
+    if(t.clienteId) chave="id:"+t.clienteId;
+    else if(wa&&!/^0+$/.test(wa)) chave="wa:"+wa;
+    else if(String(t.email||"").trim()) chave="em:"+String(t.email).trim().toLowerCase();
+    else if(String(t.comprador||"").trim()) chave="nome:"+semAcento(t.comprador).trim();
+    if(!chave||vistos[chave]) return;
+    vistos[chave]=true; total++;
+  });
+  return total;
+}
+function escopoArquivo(escopo){
+  if(escopo==="ativos") return "eventos-ativos";
+  if(escopo==="todos") return "todos-os-eventos";
+  var e=eventById(escopo);
+  var slug=semAcento(e?e.nome:"evento").replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");
+  return slug||"evento";
+}
 
 function save(sync){
   state.updatedAt = Date.now();
@@ -1069,37 +1191,20 @@ function commissionPainelHtml(){
   var temComissao=lista.some(function(t){return !t.cancelado&&(Number(t.comissaoValor)||0)>0;});
   if(state.config.comissaoAtiva!==true&&!temComissao) return "";
   if(!todas&&u.perfil==="administrador"&&!temComissao) return "";
-  /* Recorte padrao: evento(s) atual(is), com vendas abertas. O historico
-     completo fica no relatorio de Comissoes (ou trocando o seletor). */
-  var abertos=state.events.filter(function(e){return e.status==="abertas";});
-  var filtro=ui.painelCommEventId||"atual", recorte, rotulo;
-  if(filtro==="todos"){ recorte=lista; rotulo="todos os eventos (histórico)"; }
-  else if(filtro!=="atual"&&eventById(filtro)){
-    recorte=lista.filter(function(t){return t.eventoId===filtro;});
-    rotulo=eventById(filtro).nome;
-  }else{
-    filtro="atual";
-    if(abertos.length){
-      var ids={}; abertos.forEach(function(e){ids[e.id]=true;});
-      recorte=lista.filter(function(t){return ids[t.eventoId];});
-      rotulo="evento(s) atual(is): "+abertos.map(function(e){return e.nome;}).join(", ");
-    }else{ recorte=lista; rotulo="todos os eventos (nenhum com vendas abertas)"; }
-  }
+  /* Mesmo escopo do Painel (seletor "Mostrar:" no topo): padrao
+     Eventos ativos; arquivado so aparece escolhendo o evento ou
+     Todos. O historico completo continua no relatorio. */
+  var escopo=escopoPainelAtual();
+  var recorte=filtrarEscopo(lista,escopo), rotulo=escopoRotulo(escopo);
   var tot=commissionTotals(recorte), historico=commissionTotals(lista);
   function stat(valor,lbl){ return '<div class="stat"><div class="ic-wrap">'+ICONS.dinheiro+'</div><div class="num">'+money(valor)+'</div><div class="lbl">'+lbl+'</div></div>'; }
   return '<div class="card section"><div class="row between"><h3 style="margin:0">'+(todas?"Comissões a pagar":"Minha comissão")+'</h3>'+
     '<button class="btn small" onclick="go(\'relatorios\')">Ver relatório de comissões</button></div>'+
-    '<div class="field" style="margin-top:12px"><label>Evento</label>'+
-    '<select aria-label="Evento da comissão no painel" onchange="ui.painelCommEventId=this.value;render()">'+
-    '<option value="atual"'+(filtro==="atual"?" selected":"")+'>Evento(s) atual(is) — vendas abertas</option>'+
-    '<option value="todos"'+(filtro==="todos"?" selected":"")+'>Todos os eventos (histórico)</option>'+
-    state.events.map(function(e){return '<option value="'+esc(e.id)+'"'+(filtro===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+
-    '</select></div>'+
-    '<div class="stats" style="margin:6px 0 0">'+
+    '<div class="stats" style="margin:14px 0 0">'+
     stat(tot.pendente,todas?"A pagar (pendente)":"A receber (pendente)")+
     stat(tot.paga,"Já pago")+stat(tot.gerada,"Comissão gerada")+'</div>'+
     '<p class="small muted" style="margin-top:10px">Mostrando <b>'+esc(rotulo)+'</b>: '+tot.qtd+' ingresso(s) vendido(s) · '+money(tot.vendido)+' em vendas'+(todas?" (todos os vendedores)":" (suas vendas)")+'.'+
-    (filtro!=="todos"&&historico.pendente!==tot.pendente
+    (escopo!=="todos"&&historico.pendente!==tot.pendente
       ? " No histórico de todos os eventos, o pendente é <b>"+money(historico.pendente)+"</b>."
       : "")+
     ' Ingresso cancelado estorna a comissão automaticamente.</p></div>';
@@ -1343,7 +1448,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.20</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.21</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -1716,23 +1821,44 @@ function ticketLink(t){
 
 /* ============ Painel ============ */
 function viewPainel(){
-  var u=me(), mine=visibleTickets(), valid=mine.filter(function(t){return !t.cancelado;});
+  var u=me(), escopo=escopoPainelAtual();
+  /* Todos os numeros respeitam o escopo do seletor "Mostrar:".
+     Definicoes de contagem iguais as de antes (cancelado fora,
+     cortesia separada, casal contando as entradas gravadas) —
+     so filtra por eventoId. */
+  var mine=filtrarEscopo(visibleTickets(),escopo), valid=mine.filter(function(t){return !t.cancelado;});
   var pagos=valid.filter(function(t){return !isCortesia(t);});
   var cortesias=valid.filter(isCortesia);
   var receita=pagos.reduce(function(s,t){return s+(Number(t.valor)||0);},0);
   var podeContador=can("verContador")||can("verTodasVendas");
-  var entradas=podeContador?state.tickets.reduce(function(s,t){return s+(t.cancelado?0:(Number(t.entradas)||0));},0):0;
-  var abertos=state.events.filter(function(e){return e.status==="abertas";});
+  var entradas=podeContador?filtrarEscopo(state.tickets,escopo).reduce(function(s,t){return s+(t.cancelado?0:(Number(t.entradas)||0));},0):0;
+  var eventosEscopo=eventosNoEscopo(escopo);
+  var semAtivo=escopo==="ativos"&&eventosEscopo.length===0&&state.events.length>0;
   var byType={masculino:0,feminino:0,casal:0,cortesia:0};
   valid.forEach(function(t){ if(byType[t.tipo]!=null) byType[t.tipo]++; else if(isCortesia(t)) byType.cortesia++; });
   var maxType=Math.max(1,byType.masculino,byType.feminino,byType.casal,byType.cortesia);
-  var html='<div class="stats">'+
+  var evSel=escopo!=="ativos"&&escopo!=="todos"?eventById(escopo):null;
+  var eventosLbl=escopo==="ativos"?"Eventos ativos"
+    :escopo==="todos"?"Eventos cadastrados (todos)"
+    :evSel&&evSel.status==="encerrado"?"Evento arquivado"
+    :evSel&&evSel.status==="cancelado"?"Evento cancelado"
+    :evSel&&evSel.status==="rascunho"?"Evento em rascunho":"Evento ativo";
+  var clientesNum=escopo==="todos"?state.clients.length:clientesDistintos(valid);
+  var clientesLbl=escopo==="todos"?"Clientes cadastrados (eventos futuros)"
+    :escopo==="ativos"?"Clientes dos eventos ativos":"Clientes do evento";
+  var html=escopoCardHtml(escopo,"definirEscopoPainel","Evento mostrado no painel");
+  if(semAtivo){
+    html+='<div class="card section" role="status"><h3 style="margin-bottom:8px">Nenhum evento ativo</h3>'+
+      '<p class="muted">Nenhum evento ativo — cadastre/abra um evento ou escolha um arquivado no seletor. Nada foi apagado: os números e relatórios dos eventos encerrados continuam acessíveis pelo seletor acima e em Relatórios.</p>'+
+      (can("cadastrarEventos")?'<div class="row" style="margin-top:14px"><button class="btn primary" onclick="go(\'eventos\')">Cadastrar / abrir evento</button></div>':"")+'</div>';
+  }
+  html+='<div class="stats">'+
      '<div class="stat"><div class="ic-wrap">'+ICONS.vender+'</div><div class="num">'+pagos.length+'</div><div class="lbl">'+(can("verTodasVendas")?"Ingressos vendidos":"Meus ingressos vendidos")+'</div></div>'+
     ((isAdmin()||cortesias.length)?'<div class="stat"><div class="ic-wrap">'+ICONS.vender+'</div><div class="num">'+cortesias.length+'</div><div class="lbl">Cortesias emitidas (só administrador)</div></div>':"")+
     (u.perfil!=="porteiro"?'<div class="stat"><div class="ic-wrap">'+ICONS.dinheiro+'</div><div class="num">'+money(receita)+'</div><div class="lbl">'+(can("verTodasVendas")?"Total arrecadado":"Minhas vendas (total)")+'</div></div>':"")+
     (podeContador?'<div class="stat"><div class="ic-wrap">'+ICONS.portaria+'</div><div class="num">'+entradas+'</div><div class="lbl">Entradas na portaria</div></div>':"")+
-    '<div class="stat"><div class="ic-wrap">'+ICONS.eventos+'</div><div class="num">'+abertos.length+'</div><div class="lbl">Eventos com vendas abertas</div></div>'+
-    (can("clientes")?'<div class="stat"><div class="ic-wrap">'+ICONS.clientes+'</div><div class="num">'+state.clients.length+'</div><div class="lbl">Clientes cadastrados (eventos futuros)</div></div>':"")+'</div>';
+    '<div class="stat"><div class="ic-wrap">'+ICONS.eventos+'</div><div class="num">'+eventosEscopo.length+'</div><div class="lbl">'+eventosLbl+'</div></div>'+
+    (can("clientes")?'<div class="stat"><div class="ic-wrap">'+ICONS.clientes+'</div><div class="num">'+clientesNum+'</div><div class="lbl">'+clientesLbl+'</div></div>':"")+'</div>';
   html+=commissionPainelHtml();
   if(state.events.length===0){
     html+='<div class="card empty"><h3 style="margin-bottom:8px">Nenhum evento cadastrado ainda</h3>'+
@@ -1745,7 +1871,8 @@ function viewPainel(){
       return '<div style="margin-bottom:14px"><div class="row between small"><b>'+TYPE_LABEL[tp]+(tp==="cortesia"?' <span class="badge gold">só administrador emite</span>':"")+'</b><span class="muted">'+byType[tp]+(tp==="cortesia"?' cortesia(s) emitida(s)':' ingresso(s)')+'</span></div>'+
       '<div class="bar"><i style="width:'+Math.round(byType[tp]/maxType*100)+'%"></i></div></div>';
     }).join("")+'</div>';
-  html+='<div class="card section"><h3>Eventos</h3>'+state.events.slice().sort(function(a,b){return (a.inicio||"")<(b.inicio||"")?-1:1;}).map(function(e){
+  var eventosLista=eventosEscopo.slice().sort(function(a,b){return (a.inicio||"")<(b.inicio||"")?-1:1;});
+  html+='<div class="card section"><h3>Eventos</h3>'+(eventosLista.length?eventosLista.map(function(e){
     var verVendas=can("verTodasVendas");
     var vendidos=verVendas?state.tickets.filter(function(t){return t.eventoId===e.id&&!t.cancelado&&!isCortesia(t);}).length:0;
     var cortEmit=state.batches.filter(function(b){return b.eventoId===e.id;}).reduce(function(s2,b){return s2+emittedCount(b,"cortesia");},0);
@@ -1759,7 +1886,7 @@ function viewPainel(){
       (verVendas?'<div class="bar" style="margin:8px 0"><i style="width:'+(cap?Math.min(100,Math.round(vendidos/cap*100)):0)+'%"></i></div>'+
       '<div class="small muted">'+vendidos+' de '+cap+' ingressos vendidos · '+cortEmit+' de '+cortCap+' cortesia(s) emitida(s)'+(podeContador?' · '+entrou+' entrada(s) na portaria':"")+'</div>'
       :(podeContador?'<div class="small muted">'+entrou+' entrada(s) na portaria</div>':""))+'</div>';
-  }).join("")+'</div></div>';
+  }).join(""):'<p class="muted small">Nenhum evento neste escopo.</p>')+'</div></div>';
   var recentes=mine.slice().sort(function(a,b){return b.criadoEm-a.criadoEm;}).slice(0,6);
   if(recentes.length){
     html+='<div class="card section"><h3>'+(can("verTodasVendas")?"Últimas vendas":"Minhas últimas vendas")+'</h3><div class="table-wrap"><table>'+
@@ -1956,8 +2083,8 @@ function alterarStatusEvento(id,novoStatus){
   if(!encerrar&&e.status!=="encerrado") return;
   var titulo=encerrar?"Encerrar evento":"Reabrir vendas";
   var corpo=encerrar
-    ? "Encerrar o evento “"+e.nome+"”? As vendas param na hora: o evento sai da tela Vender e nenhum ingresso novo é gerado. Os ingressos já vendidos continuam valendo na portaria, e relatórios, comissões e histórico ficam preservados. Nada é apagado. Se foi engano, dá para reabrir as vendas depois neste mesmo cartão."
-    : "Reabrir as vendas do evento “"+e.nome+"”? O evento volta para a tela Vender e novos ingressos podem ser gerados. Ingressos já vendidos e o histórico não mudam.";
+    ? "Encerrar o evento “"+e.nome+"”? As vendas param na hora: o evento sai da tela Vender e nenhum ingresso novo é gerado. No Painel (Eventos ativos), ele sai dos números: o Painel passa ao próximo evento ativo — ou zera, se não houver outro ativo. Os relatórios e comissões deste evento ficam arquivados e continuam acessíveis pelo seletor de evento no Painel e em Relatórios. Os ingressos já vendidos continuam valendo na portaria. Nada é apagado. Se foi engano, dá para reabrir as vendas depois neste mesmo cartão."
+    : "Reabrir as vendas do evento “"+e.nome+"”? O evento volta para a tela Vender, novos ingressos podem ser gerados e ele volta aos Eventos ativos do Painel. Ingressos já vendidos e o histórico não mudam.";
   confirmModal(titulo,corpo,titulo,function(){
     if(travaBusy("evento")) return;
     function concluir(){
@@ -1966,7 +2093,11 @@ function alterarStatusEvento(id,novoStatus){
       if(typeof lastSynced!=="undefined"&&lastSynced.eventos)
         lastSynced.eventos[e.id]=JSON.stringify(eventoDoc(e));
       save(); liberaBusy("evento"); render();
-      toast(encerrar?"Evento encerrado. Vendas paradas.":"Vendas reabertas.");
+      toast(encerrar
+        ? (eventosAtivos().length
+            ? "Evento encerrado e arquivado. O Painel passou ao próximo evento ativo."
+            : "Evento encerrado e arquivado. Painel zerado: nenhum evento ativo.")
+        : "Vendas reabertas. Evento de volta aos ativos do Painel.");
     }
     if(fsMode()){
       var copia=Object.assign({},e,{status:novoStatus});
@@ -3496,8 +3627,8 @@ function reportTable(title,map,labelFn){
     keys.map(function(k){return '<tr><td><b>'+esc(labelFn?labelFn(k):k)+'</b></td><td>'+map[k].qtd+'</td><td>'+money(map[k].valor)+'</td></tr>';}).join("")+
     '</table></div></div>';
 }
-function cortesiaReportHtml(eventId){
-  var evs=state.events.filter(function(e){return !eventId||e.id===eventId;});
+function cortesiaReportHtml(escopo){
+  var evs=eventosNoEscopo(escopo||"todos");
   var rows=evs.map(function(e){
     var bs=state.batches.filter(function(b){return b.eventoId===e.id;});
     var cap=bs.reduce(function(s2,b){return s2+(Number(b.qtd_cortesia)||0);},0);
@@ -3521,25 +3652,30 @@ function cortesiaReportHtml(eventId){
   return html+'</div>';
 }
 function viewRelatorios(){
+  var escopo=escopoRelatorioAtual();
   if(!can("relatorios")){
-    var com=commissionSectionHtml();
+    /* Sem permissao de relatorios, a tela e so comissoes — com o
+       mesmo seletor de escopo no topo do cartao. */
+    var com=commissionSectionHtml(true);
     return com||'<div class="card empty"><p>Você não tem permissão para ver relatórios nem comissões.</p></div>';
   }
-  var base=visibleTickets().filter(function(t){return !t.cancelado;});
-  var listAll=ui.reportEventId?base.filter(function(t){return t.eventoId===ui.reportEventId;}):base;
+  /* Padrao Todos os eventos: comissao pendente de evento arquivado
+     nunca some sozinha. Todos os blocos respeitam o escopo. */
+  var base=filtrarEscopo(visibleTickets(),escopo).filter(function(t){return !t.cancelado;});
+  var listAll=base;
   var list=listAll.filter(function(t){return !isCortesia(t);});
   var total=list.reduce(function(s,t){return s+(Number(t.valor)||0);},0);
-  var entradas=listAll.reduce(function(s,t){return s+t.entradas;},0);
-  var cancelados=visibleTickets().filter(function(t){return t.cancelado&&(!ui.reportEventId||t.eventoId===ui.reportEventId);}).length;
-  var html='<div class="card section"><div class="grid2"><div class="field"><label>Evento</label>'+
-    '<select onchange="ui.reportEventId=this.value;render()"><option value="">Todos os eventos</option>'+
-    state.events.map(function(e){return '<option value="'+esc(e.id)+'"'+(ui.reportEventId===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+'</select></div>'+
-    '<div class="field"><label>Exportar</label><div class="row"><button class="btn" onclick="exportCSV()">Baixar lista (CSV/planilha)</button></div></div></div>'+
-    '<div class="stats" style="margin:8px 0 0"><div class="stat"><div class="ic-wrap">'+ICONS.vender+'</div><div class="num">'+list.length+'</div><div class="lbl">Ingressos vendidos</div></div>'+
+  var entradas=listAll.reduce(function(s,t){return s+(Number(t.entradas)||0);},0);
+  var cancelados=filtrarEscopo(visibleTickets(),escopo).filter(function(t){return t.cancelado;}).length;
+  var html='<div class="card section"><div class="grid2" style="align-items:end"><div class="field" style="margin:0"><label>Mostrar:</label>'+
+    escopoSelectHtml(escopo,"definirEscopoRelatorio","Evento mostrado nos relatórios")+'</div>'+
+    '<div class="field" style="margin:0"><label>Exportar</label><div class="row"><button class="btn" onclick="exportCSV()">Baixar lista (CSV/planilha)</button></div></div></div>'+
+    '<p class="small muted" style="margin-top:10px">Escopo: <b>'+esc(escopoRotulo(escopo))+'</b> — '+esc(escopoDescricao(escopo))+'</p>'+
+    '<div class="stats" style="margin:14px 0 0"><div class="stat"><div class="ic-wrap">'+ICONS.vender+'</div><div class="num">'+list.length+'</div><div class="lbl">Ingressos vendidos</div></div>'+
     '<div class="stat"><div class="ic-wrap">'+ICONS.dinheiro+'</div><div class="num">'+money(total)+'</div><div class="lbl">Total arrecadado</div></div>'+
     '<div class="stat"><div class="ic-wrap">'+ICONS.portaria+'</div><div class="num">'+entradas+'</div><div class="lbl">Entradas na portaria</div></div>'+
     '<div class="stat"><div class="ic-wrap">'+ICONS.x+'</div><div class="num">'+cancelados+'</div><div class="lbl">Cancelados</div></div></div></div>';
-  html+=cortesiaReportHtml(ui.reportEventId);
+  html+=cortesiaReportHtml(escopo);
   html+='<div class="grid2" style="align-items:start"><div>'+
     reportTable("Vendas por tipo",groupSum(list,function(t){return tipoLabel(t.tipo);}))+
     reportTable("Vendas por forma de pagamento",groupSum(list,function(t){return pagLabel(t.pagamento);}))+
@@ -3547,8 +3683,8 @@ function viewRelatorios(){
     reportTable("Vendas por vendedor",groupSum(list,function(t){return nomeVendedor(t);}))+
     reportTable("Vendas por lote",groupSum(list,function(t){var b=batchById(t.loteId);return b?b.nome:"—";}))+
     '</div></div>';
-  html+=commissionSectionHtml();
-  var chks=state.checkins.filter(function(c){return !ui.reportEventId||c.eventoId===ui.reportEventId;});
+  html+=commissionSectionHtml(false);
+  var chks=filtrarEscopo(state.checkins,escopo);
   if(chks.length){
     var byHour={}, byPorter={};
     chks.forEach(function(c){ var h=new Date(c.quando).getHours()+"h"; byHour[h]=(byHour[h]||0)+1;
@@ -3558,7 +3694,9 @@ function viewRelatorios(){
       '<div class="card section"><h3>Entradas por porteiro</h3>'+
       Object.keys(byPorter).map(function(p){return '<div class="row between" style="padding:7px 0;border-bottom:1px solid var(--line)"><span>'+esc(p)+'</span><b>'+byPorter[p]+'</b></div>';}).join("")+'</div></div>';
   }
-  if(can("verTodasVendas") && state.audit.length){
+  /* Auditoria e um registro geral (sem eventoId): so aparece no
+     escopo Todos, para nao misturar acoes de outro evento. */
+  if(escopo==="todos"&&can("verTodasVendas") && state.audit.length){
     html+='<div class="card section"><h3>Auditoria (quem fez o quê)</h3><div class="table-wrap"><table>'+
       '<tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Detalhe</th></tr>'+
       state.audit.slice(0,40).map(function(a){return '<tr><td>'+fmtDT(new Date(a.quando).toISOString())+'</td>'+
@@ -3570,9 +3708,10 @@ function viewRelatorios(){
 function commissionBaseFiltered(){
   var ini=ui.commInicio?new Date(ui.commInicio+"T00:00:00").getTime():0;
   var fim=ui.commFim?new Date(ui.commFim+"T23:59:59").getTime():Infinity;
+  var escopo=escopoRelatorioAtual();
   return commissionTickets().filter(function(t){
     if(isCortesia(t)) return false;
-    if(ui.commEventId&&t.eventoId!==ui.commEventId) return false;
+    if(!noEscopo(escopo,t.eventoId)) return false;
     if(can("comissoes")&&ui.commSellerId&&t.vendedorId!==ui.commSellerId) return false;
     if(ini&&t.criadoEm<ini) return false;
     if(fim!==Infinity&&t.criadoEm>fim) return false;
@@ -3629,7 +3768,7 @@ function commissionTableHtml(titulo,grupos,comAcao){
     '<td><b>'+money(tot.gerada)+'</b></td><td><b>'+money(tot.pendente)+'</b></td><td><b>'+money(tot.paga)+'</b></td>'+
     (comAcao?"<td></td>":"")+'</tr></table></div>';
 }
-function commissionSectionHtml(){
+function commissionSectionHtml(comSeletor){
   var u=me(); if(!u||u.perfil==="porteiro") return "";
   var todas=can("comissoes");
   if(!todas&&!podeVerPropriaComissao()) return "";
@@ -3648,8 +3787,15 @@ function commissionSectionHtml(){
   Object.keys(vendedores).sort(function(a,b){return vendedores[a]<vendedores[b]?-1:1;}).forEach(function(id){
     sellerOpts+='<option value="'+esc(id)+'"'+(ui.commSellerId===id?" selected":"")+'>'+esc(vendedores[id])+'</option>';
   });
+  var escopo=escopoRelatorioAtual();
   var html='<div class="card section"><div class="row between"><h3 style="margin:0">Comissões'+(todas?"":" — minhas comissões")+'</h3>'+
     '<button class="btn small" onclick="exportCommissionCSV()">Exportar comissões (CSV)</button></div>'+
+    (comSeletor
+      ? '<div class="grid2" style="align-items:end;margin-top:14px"><div class="field" style="margin:0"><label>Mostrar:</label>'+
+        escopoSelectHtml(escopo,"definirEscopoRelatorio","Evento mostrado nas comissões")+'</div>'+
+        '<div class="field" style="margin:0"><label>Escopo</label>'+
+        '<div class="small muted" style="min-height:46px;display:flex;align-items:center">'+esc(escopoDescricao(escopo))+'</div></div></div>'
+      : "")+
     '<p class="small muted" style="margin:8px 0 14px">'+
     (state.config.comissaoAtiva===true
       ? "Comissão padrão atual: <b>"+taxaLabel(state.config.comissaoTipo,state.config.comissaoValorPadrao)+"</b>"+
@@ -3657,11 +3803,10 @@ function commissionSectionHtml(){
         (state.config.comissaoAdmin===true?" · administrador também ganha":" · administrador não ganha nas próprias vendas")+". "
       : "A comissão está <b>desligada</b> para vendas novas; abaixo ficam as comissões já gravadas. ")+
     "Cada venda guarda a comissão do momento em que foi feita — mudar a configuração não altera vendas antigas. "+
-    "Vendas anteriores ao recurso de comissão aparecem como R$ 0 / sem comissão."+
+    "Vendas anteriores ao recurso de comissão aparecem como R$ 0 / sem comissão. "+
+    "Escopo: <b>"+esc(escopoRotulo(escopo))+"</b> (seletor “Mostrar:” no topo)."+
     (estornadas.length?" <b>"+estornadas.length+" ingresso(s) cancelado(s)</b> estornaram "+money(estornadaValor)+" de comissão (fora dos totais).":"")+'</p>'+
-    '<div class="grid3">'+
-    '<div class="field"><label>Evento</label><select aria-label="Evento das comissões" onchange="ui.commEventId=this.value;render()"><option value="">Todos os eventos</option>'+
-      state.events.map(function(e){return '<option value="'+esc(e.id)+'"'+(ui.commEventId===e.id?" selected":"")+'>'+esc(e.nome)+'</option>';}).join("")+'</select></div>'+
+    '<div class="'+(todas?"grid2":"grid3")+'">'+
     (todas?'<div class="field"><label>Vendedor</label><select aria-label="Vendedor das comissões" onchange="ui.commSellerId=this.value;render()"><option value="">Todos os vendedores</option>'+sellerOpts+'</select></div>':"")+
     '<div class="field"><label>Situação da comissão</label><select aria-label="Situação da comissão" onchange="ui.commStatus=this.value;render()">'+
       '<option value=""'+(ui.commStatus===""?" selected":"")+'>Todas</option>'+
@@ -3711,7 +3856,7 @@ function setCommissionPaid(vendedorId,eventoId,paga){
   var ev=eventById(eventoId), nome=nomeVendedor(list[0]);
   confirmModal(paga?"Marcar comissão como paga":"Desfazer pagamento de comissão",
     (paga?"Marcar como PAGA":"Voltar para pendente")+" a comissão de "+money(total)+" de "+nome+
-    " no evento "+(ev?ev.nome:"")+" ("+list.length+" ingresso(s))?"+
+    " no evento "+(ev?rotuloEventoEscopo(ev):"")+" ("+list.length+" ingresso(s))?"+
     ((ui.commInicio||ui.commFim)?" Vale somente para o período filtrado na tela.":""),
     paga?"Marcar como paga":"Desfazer pagamento",
     function(){
@@ -3783,12 +3928,16 @@ function exportCommissionCSV(){
     return toast("Você não tem permissão para exportar comissões.","err");
   var list=commissionFiltered();
   if(!list.length) return toast("Nenhuma venda para exportar com esses filtros.","err");
-  downloadCSV(commissionCsvRows(list),"bilheteria-vip-comissoes.csv");
-  toast("Comissões baixadas em CSV (abre no Excel/Google Planilhas).");
+  var escopo=escopoRelatorioAtual();
+  var rows=commissionCsvRows(list);
+  rows.unshift(["Relatório de comissões — Escopo: "+escopoRotulo(escopo)]);
+  downloadCSV(rows,"bilheteria-vip-comissoes-"+escopoArquivo(escopo)+".csv");
+  toast("Comissões ("+escopoRotulo(escopo)+") baixadas em CSV (abre no Excel/Google Planilhas).");
 }
 function exportCSV(){
   if(!can("relatorios")) return toast("Você não tem a permissão Relatórios para exportar a lista.","err");
-  var list=visibleTickets().filter(function(t){return !ui.reportEventId||t.eventoId===ui.reportEventId;});
+  var escopo=escopoRelatorioAtual();
+  var list=filtrarEscopo(visibleTickets(),escopo);
   var rows=[["Codigo","Comprador","WhatsApp","E-mail","CPF","Evento","Lote","Tipo","Valor","Pagamento","Vendedor","Status","Entradas","Comissao (R$)","Regra da comissao","Situacao da comissao","Comissao paga em","Marcada como paga por","Vendido em"]];
   list.forEach(function(t){ var e=eventById(t.eventoId), b=batchById(t.loteId);
     var situacao=t.cancelado?"Estornada (ingresso cancelado)"
@@ -3798,8 +3947,9 @@ function exportCSV(){
       (Number(t.comissaoValor)||0).toFixed(2).replace(".",","),comissaoLabel(t),situacao,
       t.comissaoPagaEm?new Date(t.comissaoPagaEm).toLocaleString("pt-BR"):"",t.comissaoPagaPor||"",
       new Date(t.criadoEm).toLocaleString("pt-BR")]); });
-  downloadCSV(rows,"bilheteria-vip-ingressos.csv");
-  toast("Lista baixada em CSV (abre no Excel/Google Planilhas).");
+  rows.unshift(["Relatório de ingressos — Escopo: "+escopoRotulo(escopo)]);
+  downloadCSV(rows,"bilheteria-vip-ingressos-"+escopoArquivo(escopo)+".csv");
+  toast("Lista ("+escopoRotulo(escopo)+") baixada em CSV (abre no Excel/Google Planilhas).");
 }
 </script>
 <script>
