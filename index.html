@@ -440,8 +440,18 @@ function isCortesia(t){ return !!t&&(t.tipo==="cortesia"||t.pagamento==="cortesi
    "avulso" no banco (o esquema das regras e fechado). */
 var AVULSO_NOME="Venda avulsa";
 var AVULSO_WHATS="(00) 00000-0000";
-function isAvulso(t){ return !!(t&&t.comprador===AVULSO_NOME&&/^0+$/.test(digits(t.whatsapp||""))&&!t.clienteId); }
-function whatsExibicao(t){ return isAvulso(t)?"":String((t&&t.whatsapp)||""); }
+/* Avulsa COM telefone real (2.18) continua avulsa: a deteccao usa
+   nome + sem cliente/e-mail/CPF, nunca o WhatsApp. Telefone real
+   aparece/busca/exporta; marcador de zeros e vazio nunca aparecem. */
+function isAvulso(t){ return !!(t&&t.comprador===AVULSO_NOME&&!t.clienteId
+  &&!String(t.email||"").trim()&&!digits(t.cpf||"")); }
+function whatsExibicao(t){ var w=String((t&&t.whatsapp)||"");
+  return (!w.trim()||/^0+$/.test(digits(w)))?"":w; }
+function telefoneValido(v){ var d=digits(v);
+  if((d.length===12||d.length===13)&&d.indexOf("55")===0) d=d.slice(2);
+  return (d.length===10||d.length===11)&&d.charAt(0)!=="0"&&!/^0+$/.test(d); }
+function whatsappOpcionalValido(v){
+  return !String(v||"").trim()||telefoneValido(v); }
 function emailExibicao(t){ return isAvulso(t)?"":String((t&&t.email)||""); }
 function cpfExibicao(t){ return isAvulso(t)?"":String((t&&t.cpf)||""); }
 function buscaIngressoTexto(t){
@@ -901,7 +911,7 @@ function clientStats(c){
    WhatsApp, sem duplicar), para divulgação de eventos futuros. */
 function upsertClientFromSale(nome,wa,email,cpf,idPreDefinido){
   /* Venda avulsa nunca cadastra cliente (os chamadores nem chamam aqui). */
-  if(nome===AVULSO_NOME&&/^0+$/.test(digits(wa||""))) return null;
+  if(nome===AVULSO_NOME) return null;
   cpf=digits(cpf);
   nome=String(nome||"").trim().slice(0,160);
   if(email&&String(email).length>160) email="";
@@ -1315,7 +1325,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.17</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.18</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -1647,7 +1657,7 @@ function showPixTicket(id){
   var t=state.tickets.find(function(x){return x.id===id;}); if(!t) return;
   if(!ticketVisivelParaMim(t)||!(can("vender")||can("reenviar")||can("verTodasVendas")))
     return toast("Você não tem permissão para gerar o Pix deste ingresso.","err");
-  var p=montarPixVenda(eventById(t.eventoId),t.tipo,1,t.valor,[t.codigo],isAvulso(t)?"":t.whatsapp);
+  var p=montarPixVenda(eventById(t.eventoId),t.tipo,1,t.valor,[t.codigo],whatsExibicao(t));
   if(!p) return toast("Este ingresso não tem valor para gerar o Pix.","err");
   $("modal-root").innerHTML='<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal" style="background:transparent;border:0;box-shadow:none;padding:0">'+
     pixCardHtml(p,false)+
@@ -2228,11 +2238,11 @@ function viewVender(){
   var tiposVenda = isAdmin()?ALL_TYPES:PAID_TYPES;
   var html='<div class="card section"><h3>'+(ehCortesia?(avulsa?"Emitir cortesia avulsa":"Emitir ingresso cortesia"):(avulsa?"Gerar ingresso avulso":"Gerar ingresso"))+'</h3>'+
     '<p class="small muted" style="margin-bottom:14px">Somente vendedores autorizados geram ingressos'+(isAdmin()?' e <b>só você, administrador, emite cortesia</b>':"")+(avulsa
-      ? '. Na <b>venda avulsa</b> não há envio: entregue ou imprima o <b>QR Code na hora</b> para o cliente.</p>'
+      ? '. Na <b>venda avulsa</b> o telefone é opcional, só para enviar o ingresso; sem telefone, entregue ou imprima o <b>QR Code na hora</b>.</p>'
       : '. O envio sai pelo <b>seu WhatsApp</b> ('+esc(u.whatsapp||"cadastre seu WhatsApp em Usuários")+") — sem API, você só toca em enviar.</p>")+
-    '<div class="grid2"><div class="field"><label>Evento</label><select id="sell-event" aria-label="Evento da venda" onchange="ui.sellEventId=this.value;ui.sellBatchId=\'\';render()">'+
+    '<div class="grid2"><div class="field"><label>Evento</label><select id="sell-event" aria-label="Evento da venda" onchange="captureSellDraft();ui.sellEventId=this.value;ui.sellBatchId=\'\';render()">'+
       evs.map(function(e){return '<option value="'+esc(e.id)+'"'+(e.id===ui.sellEventId?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join("")+'</select></div>'+
-    '<div class="field"><label>Lote</label><select id="sell-batch" aria-label="Lote da venda" onchange="ui.sellBatchId=this.value;render()">'+
+    '<div class="field"><label>Lote</label><select id="sell-batch" aria-label="Lote da venda" onchange="captureSellDraft();ui.sellBatchId=this.value;render()">'+
       (batches.length?batches.map(function(b){return '<option value="'+esc(b.id)+'"'+(b.id===ui.sellBatchId?" selected":"")+'>'+esc(b.nome)+"</option>";}).join(""):'<option value="">Nenhum lote ativo</option>')+'</select></div></div>';
   if(batch){
     html+='<label>Tipo de ingresso</label><div class="type-pick" style="margin-bottom:14px">'+
@@ -2242,7 +2252,7 @@ function viewVender(){
         var resto = tp==="cortesia"
           ? (tot===0?"Sem cortesia neste lote (quantidade 0 em Eventos)":r===0?"Cortesias esgotadas":emittedCount(batch,tp)+" emitida(s) · "+r+" restante(s)")
           : (r===0?"Esgotado":r+" restante(s)");
-        return '<button type="button" class="type-opt'+(ui.sellType===tp?" sel":"")+'" '+(r===0?"disabled":"")+' onclick="ui.sellType='+jsArg(tp)+';render()">'+
+        return '<button type="button" class="type-opt'+(ui.sellType===tp?" sel":"")+'" '+(r===0?"disabled":"")+' onclick="captureSellDraft();ui.sellType='+jsArg(tp)+';render()">'+
           '<b>'+TYPE_LABEL[tp]+(tp==="casal"?" (2 pessoas)":tp==="cortesia"?" (só administrador)":"")+'</b>'+
           '<span style="color:var(--accent-text);font-weight:700">'+preco+'</span><br>'+
           '<span class="small muted">'+resto+'</span></button>';
@@ -2251,11 +2261,12 @@ function viewVender(){
       html+='<div class="notice" style="margin-bottom:14px"><span class="dot"></span><div><b>Ingresso cortesia.</b> <span class="muted">Valor R$ 0, sem entrar no faturamento e sem gerar comissão. Baixa da quantidade de cortesias do lote e o ingresso virtual sai identificado como <b>CORTESIA</b>.</span></div></div>';
   }
   html+='<div class="switch-row" style="margin-bottom:14px"><div><b>Venda avulsa (sem cliente)</b>'+
-    '<div class="small muted">Sem nome, telefone, CPF ou e-mail e sem cadastrar cliente. Entregue ou imprima o QR Code na hora.</div></div>'+
+    '<div class="small muted">Sem nome, CPF ou e-mail e sem cadastrar cliente. Telefone opcional só para enviar o ingresso.</div></div>'+
     '<input type="checkbox" id="sell-avulsa" aria-label="Venda avulsa (sem cliente)"'+(avulsa?" checked":"")+' onchange="toggleSellAvulsa(this)"></div>';
   if(avulsa){
     html+='<div class="notice" style="margin-bottom:14px"><span class="dot"></span><div><b>Venda avulsa:</b> '+
-      '<span class="muted">nenhum dado do cliente é pedido nem cadastrado. Ao gerar, <b>imprima o cupom ou mostre o QR Code na hora</b> — sem QR Code o cliente não entra, porque não há WhatsApp/e-mail para reenviar.</span></div></div>'+
+      '<span class="muted">nenhum cliente é cadastrado. Se informar o telefone, o ingresso é enviado para esse WhatsApp pelo seu aparelho; sem telefone, <b>imprima o cupom ou mostre o QR Code na hora</b>.</span></div></div>'+
+      '<div class="field"><label>WhatsApp para enviar o ingresso (opcional)</label><input id="sell-wa-avulsa" value="'+esc(draft.waAvulsa||"")+'" inputmode="tel" placeholder="(98) 99999-9999" autocomplete="off" oninput="maskWhatsInput(this)"><div class="small muted">Deixe em branco se o cliente não quiser informar: a venda não trava.</div></div>'+
       '<div class="grid2">';
   }else{
     html+='<p class="small muted" style="margin-bottom:10px">Digite o nome ou WhatsApp: se o cliente já estiver cadastrado, toque na sugestão para preencher tudo. Toda venda cadastra o comprador em <b>Clientes</b> automaticamente (sem duplicar), para divulgar os próximos eventos.</p>'+
@@ -2275,7 +2286,8 @@ function viewVender(){
   if(ui.lastGenerated.length){
     var qtdGerados=ui.lastGenerated.length;
     var geradosAvulsos=ui.lastGenerated.some(function(id){
-      var x=state.tickets.find(function(y){return y.id===id;}); return isAvulso(x); });
+      var x=state.tickets.find(function(y){return y.id===id;});
+      return isAvulso(x)&&!whatsExibicao(x); });
     html+='<div class="section">'+(ui.lastPix?pixCardHtml(ui.lastPix,true):"")+'<div class="row between no-print" style="margin-bottom:12px">'+
       '<h3 style="font-size:22px">'+(geradosAvulsos
         ? "Ingresso(s) avulso(s) gerado(s) — imprima ou mostre o QR Code agora"
@@ -2295,6 +2307,7 @@ function captureSellDraft(){
   var d=Object.assign({},ui.sellDraft||{});
   if($("sell-nome")) d.nome=$("sell-nome").value;
   if($("sell-wa")) d.wa=$("sell-wa").value;
+  if($("sell-wa-avulsa")) d.waAvulsa=$("sell-wa-avulsa").value;
   if($("sell-email")) d.email=$("sell-email").value;
   if($("sell-cpf")) d.cpf=digits($("sell-cpf").value);
   if($("sell-qtd")) d.qtd=parseInt($("sell-qtd").value)||1;
@@ -2445,13 +2458,16 @@ function doSellInterno(){
   var batch=batchById(ui.sellBatchId), ev=eventById(ui.sellEventId), cfg=state.config;
   if(!ev||!batch) return falhaVenda("Escolha evento e lote ativo.","err");
   var avulsa=!!ui.sellAvulsa;
-  /* Venda avulsa: sem campo de cliente na tela e sem validacao de
-     nome/WhatsApp/e-mail/CPF (nem as regras de obrigatoriedade das
-     Configuracoes). Grava o marcador interno do modelo avulso. */
+  /* Venda avulsa: sem nome/e-mail/CPF e sem as regras de
+     obrigatoriedade das Configuracoes. Telefone opcional: vazio
+     grava o marcador interno; preenchido precisa estar completo. */
   /* Comprador cortado em 160 e e-mail acima de 160 nao derruba a
      venda (igual ao app): as regras so aceitam ate 160 nos dois. */
+  var waAvulsa=avulsa&&$("sell-wa-avulsa")?$("sell-wa-avulsa").value.trim():"";
+  if(avulsa&&!whatsappOpcionalValido(waAvulsa))
+    return falhaVenda("Confira o WhatsApp para enviar o ingresso: informe o número completo com DDD ou deixe o campo em branco.");
   var nome=avulsa?AVULSO_NOME:$("sell-nome").value.trim().slice(0,160),
-      wa=avulsa?AVULSO_WHATS:fmtWhats($("sell-wa").value.trim()),
+      wa=avulsa?(waAvulsa?fmtWhats(waAvulsa):AVULSO_WHATS):fmtWhats($("sell-wa").value.trim()),
       email=avulsa?"":$("sell-email").value.trim(),
       cpf=avulsa?"":digits($("sell-cpf").value),
       qtd=parseInt($("sell-qtd").value)||0, pag=$("sell-pag").value,
@@ -2485,7 +2501,7 @@ function doSellInterno(){
   /* Guarda a venda digitada: se faltar o login do banco (ou cair a
      internet), nada do que foi preenchido se perde. */
   ui.sellDraft=avulsa
-    ? Object.assign({},ui.sellDraft||{},{qtd:qtd,pag:pag,valorTotal:valorTotal,avulsa:true,
+    ? Object.assign({},ui.sellDraft||{},{waAvulsa:waAvulsa,qtd:qtd,pag:pag,valorTotal:valorTotal,avulsa:true,
         eventId:ev.id,batchId:batch.id,type:ui.sellType})
     : {nome:nome,wa:wa,email:email,cpf:cpf,qtd:qtd,pag:pag,valorTotal:valorTotal,avulsa:false,
         eventId:ev.id,batchId:batch.id,type:ui.sellType};
@@ -2525,7 +2541,7 @@ function doSellInterno(){
   }
   if(podeClientes) upsertClientFromSale(nome,wa,email,cpf,clienteIdNovo);
   ui.lastGenerated=ids; ui.sellDraft=null; ui.sellClientId=""; ui.sellDraftLimpar=true;
-  ui.lastPix=pag==="pix"?montarPixVenda(ev,ui.sellType,qtd,valorTotal,codigosGerados,avulsa?"":wa):null;
+  ui.lastPix=pag==="pix"?montarPixVenda(ev,ui.sellType,qtd,valorTotal,codigosGerados,avulsa?(waAvulsa?wa:""):wa):null;
   var commTotal=round2(ids.reduce(function(soma,id){
     var x=state.tickets.find(function(y){return y.id===id;});
     return soma+(x?Number(x.comissaoValor)||0:0); },0));
@@ -2541,8 +2557,8 @@ function doSellInterno(){
   setTimeout(function(){ liberaBusy("venda"); },700);
   toast(avulsa
     ? (ui.sellType==="cortesia"
-      ? qtd+" cortesia(s) avulsa(s) emitida(s)! Imprima o cupom ou mostre o QR Code agora."
-      : qtd+" ingresso(s) avulso(s) gerado(s)!"+(pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar na hora.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+" Imprima o cupom ou mostre o QR Code ao cliente agora.")
+      ? qtd+" cortesia(s) avulsa(s) emitida(s)!"+(waAvulsa?" Envie pelo WhatsApp abaixo.":" Imprima o cupom ou mostre o QR Code agora.")
+      : qtd+" ingresso(s) avulso(s) gerado(s)!"+(pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar na hora.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+(waAvulsa?" Envie pelo WhatsApp abaixo.":" Imprima o cupom ou mostre o QR Code ao cliente agora."))
     : (ui.sellType==="cortesia"
       ? qtd+" cortesia(s) emitida(s)! Imprima o cupom ou envie pelo seu WhatsApp e/ou e-mail abaixo."
       : qtd+" ingresso(s) gerado(s)!"+(pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+" Imprima o cupom ou envie pelo WhatsApp e/ou e-mail abaixo."));
@@ -2553,7 +2569,10 @@ function doSellInterno(){
 /* ============ Ingresso virtual e envio ============ */
 function fillTemplate(tpl,t){
   var e=eventById(t.eventoId);
-  var vals={nome:t.comprador||"",evento:e?e.nome:"",tipo:tipoLabel(t.tipo)||t.tipo||"",
+  /* Avulsa com telefone: saudação neutra, nunca "Olá, Venda avulsa!". */
+  if(isAvulso(t)) tpl=String(tpl||"").replace(", {nome}","").replace("{nome}","")
+    .replace(/(olá|ola)\s+!/gi,"$1!").replace(/ {2,}/g," ");
+  var vals={nome:isAvulso(t)?"":(t.comprador||""),evento:e?e.nome:"",tipo:tipoLabel(t.tipo)||t.tipo||"",
     codigo6:t.codigo6||"",codigo:t.codigo||"",data:e?fmtDT(e.inicio):"",
     local:e?(e.local||""):"",link:ticketLink(t)};
   /* Funcao de substituicao: "$&"/"$'" no nome/evento nao viram padrao. */
@@ -2565,8 +2584,8 @@ function fillTemplate(tpl,t){
   return texto;
 }
 function waLink(t){
-  if(isAvulso(t)||/^0+$/.test(digits(t.whatsapp||""))) return "";
-  var num=digits(t.whatsapp); if(num.length<=11) num="55"+num;
+  if(!telefoneValido(whatsExibicao(t))) return "";
+  var num=digits(whatsExibicao(t)); if(num.length<=11) num="55"+num;
   return "https://wa.me/"+num+"?text="+encodeURIComponent(fillTemplate(state.config.msgWhatsapp,t));
 }
 function mailLink(t){
@@ -2577,11 +2596,11 @@ function mailLink(t){
 function sendButtonsHtml(t){
   if(t.cancelado) return '<span class="badge red">Ingresso cancelado — não enviar</span>';
   var avulso=isAvulso(t);
-  var html=(avulso
-    ? '<p class="small muted no-print" style="margin-bottom:10px"><b>Venda avulsa</b> — sem contato do cliente. Imprima ou mostre o QR Code.</p>'
+  var html=(avulso&&!whatsExibicao(t)
+    ? '<p class="small muted no-print" style="margin-bottom:10px"><b>Venda avulsa</b> — sem telefone para envio. Imprima ou mostre o QR Code.</p>'
     : "")+'<div class="row no-print">';
   if(canPrintTickets()&&ticketVisivelParaMim(t)) html+='<button class="btn primary small" onclick="printTicket('+jsArg(t.id)+')">Imprimir cupom '+papelCupomAtual()+'mm</button>';
-  if(!avulso&&can("reenviar")) html+='<a class="btn wa small" target="_blank" rel="noopener noreferrer" href="'+esc(waLink(t))+'">Enviar pelo meu WhatsApp</a>';
+  if(can("reenviar")&&waLink(t)) html+='<a class="btn wa small" target="_blank" rel="noopener noreferrer" href="'+esc(waLink(t))+'">Enviar pelo meu WhatsApp</a>';
   if(!avulso&&t.email && can("reenviar")){
     if(state.config.emailProvedor==="emailjs" && state.config.emailServicoId)
       html+='<button class="btn small" onclick="sendEmailJs('+jsArg(t.id)+')">Enviar e-mail automático</button>';
@@ -2621,7 +2640,7 @@ function ticketCardHtml(t,withActions){
     (e&&e.observacoes?'<br>'+esc(e.observacoes):"")+'</div></div>'+
     '<div class="ticket-body"><div class="perf"><div class="qr-box" data-qr="'+esc(qrContent(t))+'"></div>'+
     '<div style="flex:1;min-width:210px"><div class="small muted">'+(isAvulso(t)?"Venda avulsa":(isCortesia(t)?"Convidado (cortesia)":"Comprador"))+'</div><b style="font-size:1.05rem">'+esc(t.comprador)+'</b>'+
-    (!isAvulso(t)&&(whatsExibicao(t)||emailExibicao(t)||digits(cpfExibicao(t)).length===11)
+    ((whatsExibicao(t)||emailExibicao(t)||digits(cpfExibicao(t)).length===11)
       ? '<div class="small muted" style="margin-top:4px">'+[whatsExibicao(t)?esc(fmtWhats(whatsExibicao(t))):"",
           emailExibicao(t)?esc(emailExibicao(t)):"",
           digits(cpfExibicao(t)).length===11?"CPF "+esc(maskCpfDisplay(cpfExibicao(t))):""]
@@ -2839,7 +2858,7 @@ function ticketListHtml(list){
     '<td><div class="row">'+
       '<button class="btn small" onclick="showTicket('+jsArg(t.id)+')">Ver</button>'+
       (canPrintTickets()&&!t.cancelado?'<button class="btn small primary" onclick="printTicket('+jsArg(t.id)+')">Reimprimir cupom</button>':"")+
-      (can("reenviar")&&!isAvulso(t)&&!t.cancelado?'<a class="btn small wa" target="_blank" rel="noopener noreferrer" href="'+esc(waLink(t))+'">WhatsApp</a>':"")+
+      (can("reenviar")&&waLink(t)&&!t.cancelado?'<a class="btn small wa" target="_blank" rel="noopener noreferrer" href="'+esc(waLink(t))+'">WhatsApp</a>':"")+
       (can("reenviar")&&!isAvulso(t)&&t.email&&!t.cancelado?'<a class="btn small" href="'+esc(mailLink(t))+'">E-mail</a>':"")+
       (can("reemitir")&&!t.cancelado&&t.entradas===0&&(!isCortesia(t)||isAdmin())?'<button class="btn small" onclick="reissueTicket('+jsArg(t.id)+')">Reemitir</button>':"")+
       (!t.cancelado&&canCancelTicket(t)?'<button class="btn small danger" onclick="cancelTicket('+jsArg(t.id)+')">Cancelar ingresso</button>':"")+
@@ -2920,7 +2939,7 @@ function reissueTicket(id){
     var old=t.codigo; t.codigo=genCode(); t.codigo6=genCode6(t.eventoId); t.token=genToken();
     audit(isCortesia(t)?"Reemitiu cortesia":"Reemitiu ingresso", old+" → "+t.codigo+" ("+t.comprador+")"); save(); render(); showTicket(t.id);
     liberaBusy("reemitir:"+id);
-    toast(isAvulso(t)?"Ingresso avulso reemitido. Imprima ou mostre o novo QR Code ao cliente.":"Ingresso reemitido. Reenvie o novo QR Code ao comprador.");
+    toast(isAvulso(t)&&!whatsExibicao(t)?"Ingresso avulso reemitido. Imprima ou mostre o novo QR Code ao cliente.":"Ingresso reemitido. Reenvie o novo QR Code pelo WhatsApp.");
   });
 }
 </script>
@@ -3061,7 +3080,7 @@ function portTicketRow(t){
   var b=batchById(t.loteId), e=eventById(t.eventoId), outro=t.eventoId!==ui.portariaEventId;
   var tipo=isCortesia(t)?"Cortesia":(tipoLabel(t.tipo)||t.tipo);
   return '<tr><td><b>'+esc(t.comprador)+'</b>'+
-    '<div class="small muted">'+(codigo6Valido(t.codigo6)?'código <b>'+esc(t.codigo6)+'</b> · ':"")+esc(t.codigo)+(isAvulso(t)?' · venda avulsa, sem contato':' · CPF '+esc(maskCpfDisplay(t.cpf)))+'</div>'+
+    '<div class="small muted">'+(codigo6Valido(t.codigo6)?'código <b>'+esc(t.codigo6)+'</b> · ':"")+esc(t.codigo)+(isAvulso(t)?(whatsExibicao(t)?' · WhatsApp '+esc(fmtWhats(whatsExibicao(t))):' · venda avulsa, sem telefone'):' · CPF '+esc(maskCpfDisplay(t.cpf)))+'</div>'+
     (outro?'<div style="margin-top:4px"><span class="badge yellow">Outro evento: '+esc(e?e.nome:"")+'</span></div>':"")+'</td>'+
     '<td>'+esc(tipo)+'<div class="small muted">'+esc(b?b.nome:"")+'</div></td>'+
     '<td>'+statusBadge(t)+'</td>'+
@@ -3103,7 +3122,7 @@ function portSearch(q){
     if(semAcento(t.comprador).indexOf(qNorm)>=0) return true;
     if(String(t.codigo||"").toLowerCase().indexOf(q.toLowerCase())>=0) return true;
     if(codigo6Valido(qd)&&t.codigo6===qd) return true;
-    if(qd.length>=4&&((!isAvulso(t)&&normWhats(t.whatsapp).indexOf(qd)>=0)||cpfMatches(cpfExibicao(t),qd))) return true;
+    if(qd.length>=4&&((whatsExibicao(t)&&normWhats(whatsExibicao(t)).indexOf(qd)>=0)||cpfMatches(cpfExibicao(t),qd))) return true;
     return false;
   });
   el.innerHTML=list.length ? portResultsHtml(list)
@@ -4368,7 +4387,7 @@ function ingressoDocLimpo(t,idMap){
     loteId:String(t.loteId||""),
     tipo:tipo,
     comprador:avulso?AVULSO_NOME:(String(t.comprador||"").slice(0,160)||"Cliente"),
-    whatsapp:avulso?AVULSO_WHATS:fmtWhats(t.whatsapp),
+    whatsapp:avulso?(whatsExibicao(t)?fmtWhats(whatsExibicao(t)):AVULSO_WHATS):fmtWhats(t.whatsapp),
     email:avulso?"":((email.length<=160&&/^[^@ ]+@[^@ ]+[.][^@ ]+$/.test(email))?email:""),
     cpf:avulso?"":(digits(t.cpf).length===11?digits(t.cpf):""),
     clienteId:avulso?"":(String(t.clienteId||"").length<=80?String(t.clienteId||""):""),
@@ -5270,7 +5289,7 @@ function doSellFirestore(ev,batch,d){
     return falha("Ingresso cortesia só pode ser emitido pelo administrador. Vendedor e porteiro não emitem cortesia.");
   if(ui.sellType==="cortesia"){ d.pag="cortesia"; d.valorTotal=0; }
   var avulsa=!!d.avulsa;
-  if(avulsa){ d.nome=AVULSO_NOME; d.wa=AVULSO_WHATS; d.email=""; d.cpf=""; }
+  if(avulsa){ d.nome=AVULSO_NOME; d.wa=telefoneValido(d.wa)?fmtWhats(d.wa):AVULSO_WHATS; d.email=""; d.cpf=""; }
   else{
     d.nome=String(d.nome||"").trim().slice(0,160);
     d.wa=fmtWhats(d.wa);
@@ -5395,7 +5414,7 @@ function doSellFirestore(ev,batch,d){
     if(loteLocal&&(Number(loteLocal["vendidos_"+tipo])||0)===vendidosAntes)
       loteLocal["vendidos_"+tipo]=vendidosAntes+d.qtd;
     ui.lastGenerated=tickets.map(function(t){return t.id;});
-    ui.lastPix=d.pag==="pix"?montarPixVenda(ev,tipo,d.qtd,d.valorTotal,tickets.map(function(t){return t.codigo;}),avulsa?"":d.wa):null;
+    ui.lastPix=d.pag==="pix"?montarPixVenda(ev,tipo,d.qtd,d.valorTotal,tickets.map(function(t){return t.codigo;}),avulsa?(telefoneValido(d.wa)?d.wa:""):d.wa):null;
     var commTotal=round2(tickets.reduce(function(soma,t){return soma+(Number(t.comissaoValor)||0);},0));
     if(avulsa&&tipo==="cortesia")
       audit("Emitiu cortesia avulsa",d.qtd+"x Cortesia — Venda avulsa ("+ev.nome+", lote "+batch.nome+", emitida pelo administrador "+me().nome+")");
@@ -5412,8 +5431,8 @@ function doSellFirestore(ev,batch,d){
     if(!avulsa&&!can("clientes")) toast("Venda sem cadastro de cliente: seu usuário não tem a permissão Clientes.","err");
     toast(avulsa
       ? (tipo==="cortesia"
-        ? d.qtd+" cortesia(s) avulsa(s) emitida(s) no Firestore! Imprima o cupom ou mostre o QR Code agora."
-        : d.qtd+" ingresso(s) avulso(s) gerado(s) no Firestore!"+(d.pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar na hora.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+" Imprima o cupom ou mostre o QR Code ao cliente agora.")
+        ? d.qtd+" cortesia(s) avulsa(s) emitida(s) no Firestore!"+(telefoneValido(d.wa)?" Envie pelo WhatsApp abaixo.":" Imprima o cupom ou mostre o QR Code agora.")
+        : d.qtd+" ingresso(s) avulso(s) gerado(s) no Firestore!"+(d.pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar na hora.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+(telefoneValido(d.wa)?" Envie pelo WhatsApp abaixo.":" Imprima o cupom ou mostre o QR Code ao cliente agora."))
       : (tipo==="cortesia"
         ? d.qtd+" cortesia(s) emitida(s) no Firestore! Imprima o cupom ou envie pelo seu WhatsApp e/ou e-mail abaixo."
         : d.qtd+" ingresso(s) gerado(s) no Firestore!"+(d.pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+" Imprima o cupom ou envie pelo WhatsApp e/ou e-mail abaixo."));
