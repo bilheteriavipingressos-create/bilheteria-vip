@@ -792,6 +792,15 @@ function audit(acao, detalhe){ var u=me();
 function eventById(id){ return state.events.find(function(e){return e.id===id;}); }
 function batchById(id){ return state.batches.find(function(b){return b.id===id;}); }
 function userById(id){ return state.users.find(function(u){return u.id===id;}); }
+/* Nome do vendedor para exibicao: o gravado no ingresso na venda
+   (snapshot) manda — excluir o usuario nao apaga o nome do
+   historico. So ingresso legado sem snapshot cai para o cadastro
+   atual e, sem cadastro, "Operador" (nunca vazio). */
+function nomeVendedor(t){
+  if(t&&t.vendedorNome) return t.vendedorNome;
+  var u=t?userById(t.vendedorId):null;
+  return (u&&u.nome)||"Operador";
+}
 function ticketStatus(t){ if(t.cancelado) return "cancelado";
   var max = t.tipo==="casal"?2:1;
   if(t.entradas>=max) return "utilizado"; if(t.entradas>0) return "parcial"; return "ativo"; }
@@ -1334,7 +1343,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.19</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.20</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -2658,7 +2667,7 @@ function ticketCardHtml(t,withActions){
     (codigo6Valido(t.codigo6)
       ? '<div class="small muted" style="margin-top:6px">Código de 6 dígitos (digitar na portaria se o QR falhar)</div><b style="font-size:2rem;letter-spacing:.18em;line-height:1.1">'+esc(t.codigo6)+'</b><div class="small muted">'+esc(t.codigo)+'</div>'
       : '<div class="small muted" style="margin-top:6px">Código</div><b style="letter-spacing:.06em">'+esc(t.codigo)+'</b>')+
-    '<div class="small muted" style="margin-top:6px">'+esc(b?b.nome:"")+' · '+(isCortesia(t)?"Cortesia · R$ 0,00":money(t.valor)+' · '+pagLabel(t.pagamento))+'<br>'+(isCortesia(t)?"Emitida pelo administrador ":"Vendido por ")+esc(t.vendedorNome)+'</div>'+
+    '<div class="small muted" style="margin-top:6px">'+esc(b?b.nome:"")+' · '+(isCortesia(t)?"Cortesia · R$ 0,00":money(t.valor)+' · '+pagLabel(t.pagamento))+'<br>'+(isCortesia(t)?"Emitida pelo administrador ":"Vendido por ")+esc(nomeVendedor(t))+'</div>'+
     (t.checkins&&t.checkins.length?'<div class="small muted" style="margin-top:8px">Entradas: '+t.checkins.map(function(c){
       return fmtTime(c.quando)+" ("+esc(c.porteiro)+")";}).join(" · ")+'</div>':"")+commHtml+
     (t.cancelado&&t.motivoCancelamento?'<div class="small muted" style="margin-top:8px">Cancelado'+(t.canceladoPor?' por '+esc(t.canceladoPor):"")+' — motivo: '+esc(t.motivoCancelamento)+'</div>':"")+
@@ -2699,8 +2708,7 @@ function cupomHtml(t,via,vias,teste){
     cortesia?"R$ 0,00":money(t.valor),
     cortesia?"":esc(pagLabel(t.pagamento)||t.pagamento||"")]
     .filter(Boolean).join(" · ");
-  var vendedor=t.vendedorNome
-    ?(cortesia?"Emitida por ":"Vendedor: ")+esc(t.vendedorNome):"";
+  var vendedor=(cortesia?"Emitida por ":"Vendedor: ")+esc(nomeVendedor(t));
   var cpfLinha=(!isAvulso(t)&&digits(t.cpf).length===11)
     ?"CPF "+esc(maskCpfDisplay(t.cpf)):"";
   var tem6=codigo6Valido(t.codigo6);
@@ -2863,7 +2871,7 @@ function ticketListHtml(list){
     '<td>'+tipoLabel(t.tipo)+(isCortesia(t)?' <span class="badge gold">CORTESIA</span>':"")+'</td><td>'+(isCortesia(t)?"R$ 0,00":money(t.valor))+'<div class="small muted">'+pagLabel(t.pagamento)+'</div>'+
     ((Number(t.comissaoValor)||0)>0&&me()&&me().perfil!=="porteiro"&&(t.vendedorId===me().id||can("comissoes"))
       ?'<div class="small muted">comissão '+money(t.comissaoValor)+(t.cancelado?" (estornada)":t.comissaoPaga?" (paga)":" (pendente)")+'</div>':"")+'</td>'+
-    '<td>'+esc(t.vendedorNome)+'</td><td>'+statusBadge(t)+'</td>'+
+    '<td>'+esc(nomeVendedor(t))+'</td><td>'+statusBadge(t)+'</td>'+
     '<td><div class="row">'+
       '<button class="btn small" onclick="showTicket('+jsArg(t.id)+')">Ver</button>'+
       (canPrintTickets()&&!t.cancelado?'<button class="btn small primary" onclick="printTicket('+jsArg(t.id)+')">Reimprimir cupom</button>':"")+
@@ -2888,7 +2896,7 @@ function cancelTicket(id){
     '<h3 style="font-size:1.12rem;margin-bottom:8px">Cancelar ingresso</h3>'+
     '<p class="muted">Cancelar o ingresso <b>'+esc(t.codigo)+'</b> de <b>'+esc(t.comprador)+'</b>'+
     (e?' ('+esc(e.nome)+')':"")+' — '+tipoLabel(t.tipo)+
-    (isCortesia(t)?', cortesia emitida pelo administrador':', vendido por '+esc(t.vendedorNome)+' por '+money(t.valor))+'?</p>'+
+    (isCortesia(t)?', cortesia emitida pelo administrador':', vendido por '+esc(nomeVendedor(t))+' por '+money(t.valor))+'?</p>'+
     '<p class="small muted" style="margin-top:8px">O QR Code deixa de valer na portaria e no ingresso virtual, a quantidade volta para o lote'+
     (isCortesia(t)?' (cortesia)':"")+', o valor sai do faturamento'+
     ((Number(t.comissaoValor)||0)>0?' e a comissão de '+money(t.comissaoValor)+' do vendedor é estornada':"")+'.</p>'+
@@ -2927,7 +2935,7 @@ function cancelarLocal(t,motivo){
   t.canceladoEm=Date.now(); t.canceladoPor=me().nome; t.canceladoPorId=me().id;
   t.motivoCancelamento=motivo;
   audit(isCortesia(t)?"Cancelou cortesia":"Cancelou ingresso",
-    t.codigo+" — "+t.comprador+" ("+tipoLabel(t.tipo)+", vendido por "+t.vendedorNome+
+    t.codigo+" — "+t.comprador+" ("+tipoLabel(t.tipo)+", vendido por "+nomeVendedor(t)+
     (isCortesia(t)?"":", "+money(t.valor))+
     ((Number(t.comissaoValor)||0)>0?", comissão estornada "+money(t.comissaoValor):"")+
     ", cancelado por "+me().nome+(motivo?", motivo: "+motivo:"")+")");
@@ -3261,9 +3269,13 @@ function viewUsuarios(){
       '<div class="small muted">'+n+' de '+PERMS.length+' permissões '+(padrao?'(padrão do perfil)':'<span class="badge yellow">personalizadas</span>')+' · '+esc(userComissaoLabel(x))+'</div>'+
       '<div class="user-acoes"><button class="btn small" onclick="openUserDialog('+jsArg(x.id)+')">Editar</button>'+
       (x.id!==me().id?'<button class="btn small '+(x.ativo?"danger":"")+'" onclick="toggleUserActive('+jsArg(x.id)+')">'+(x.ativo?"Desativar":"Reativar")+'</button>':"")+
+      /* Excluir: so administrador (as regras do banco so deixam
+         ele), nunca a si mesmo. Gerente com Gerenciar usuarios
+         nao ve o botao. */
+      (isAdmin()&&x.id!==me().id?'<button class="btn small danger" onclick="deleteUser('+jsArg(x.id)+')">Excluir</button>':"")+
       '</div></div>';
     }).join("")+'</div>';
-  html+='<p class="small muted" style="margin-top:12px">Padrões: <b>Administrador</b> = tudo (inclui emitir cortesia, cancelar qualquer ingresso vendido — de qualquer vendedor —, ver comissões de todos e marcar comissão como paga) · <b>Vendedor</b> = vender, reenviar, ver próprias vendas, eventos e <b>Clientes</b> (ver/cadastrar/editar; vê só a própria comissão) · <b>Porteiro</b> = check-in com câmera, buscar ingresso, contador de entradas e eventos (sem Clientes e sem comissão). Excluir cliente é só do administrador, mesmo com a permissão Clientes ligada. O menu e as ações de cada operador respeitam as permissões marcadas.</p></div>';
+  html+='<p class="small muted" style="margin-top:12px">Padrões: <b>Administrador</b> = tudo (inclui emitir cortesia, cancelar qualquer ingresso vendido — de qualquer vendedor —, ver comissões de todos e marcar comissão como paga) · <b>Vendedor</b> = vender, reenviar, ver próprias vendas, eventos e <b>Clientes</b> (ver/cadastrar/editar; vê só a própria comissão) · <b>Porteiro</b> = check-in com câmera, buscar ingresso, contador de entradas e eventos (sem Clientes e sem comissão). Excluir cliente e excluir usuário são só do administrador (o histórico de vendas e comissões do usuário excluído fica preservado). O menu e as ações de cada operador respeitam as permissões marcadas.</p></div>';
   return html;
 }
 /* Caixa de dialogo de cadastro/edicao (mesmo formulario de antes).
@@ -3414,6 +3426,63 @@ function toggleUserActive(id){
   audit(u.ativo?"Reativou operador":"Desativou operador", u.nome);
   save(); render(); toast(u.ativo?"Operador reativado.":"Operador desativado — o histórico dele foi mantido.");
 }
+/* Comissao pendente do operador nas vendas carregadas (mesma conta
+   dos relatorios: fora cancelado/cortesia, so o nao pago). */
+function comissaoPendenteUsuario(id){
+  return round2(state.tickets.filter(function(t){
+    return t.vendedorId===id&&!t.cancelado&&!isCortesia(t)
+      &&(Number(t.comissaoValor)||0)>0&&!t.comissaoPaga;
+  }).reduce(function(soma,t){return soma+(Number(t.comissaoValor)||0);},0));
+}
+/* Excluir usuario (2.20): so administrador, como as regras do banco
+   (allow delete em usuarios so para administrador, nunca o proprio
+   uid nem o administrador principal/bootstrap). O login do Firebase
+   da pessoa continua existindo sem perfil: ela nao entra, e
+   recadastrar o mesmo e-mail reaproveita o login pelo fluxo atual.
+   Vendas/ingressos/comissoes ficam: o nome do vendedor esta gravado
+   no ingresso (vendedorNome), entao relatorios nao perdem nada. */
+function deleteUser(id){
+  if(!isAdmin()) return toast("Só o administrador pode excluir usuário.","err");
+  var u=userById(id);
+  if(!u) return toast("Operador não encontrado. Atualize a lista e tente de novo.","err");
+  if(u.id===me().id) return toast("Você não pode excluir o seu próprio usuário.","err");
+  if(u.perfil==="administrador"&&u.ativo
+      &&state.users.filter(function(x){return x.perfil==="administrador"&&x.ativo;}).length<=1)
+    return toast("Este é o único administrador ativo: cadastre outro administrador antes de excluir.","err");
+  if(exigeBanco("excluir o usuário")) return;
+  var pendente=comissaoPendenteUsuario(id);
+  confirmModal("Excluir usuário",
+    "Excluir "+u.nome+" ("+u.email+")? Ele perde o acesso ao sistema e some da lista de usuários. "
+    +"As vendas, os ingressos e as comissões já registradas ficam preservados no histórico e nos relatórios. "
+    +(pendente>0?"Atenção: há "+money(pendente)+" de comissão pendente deste usuário — esse valor continua nos relatórios de comissão para você pagar e marcar como pago. ":"")
+    +"Não dá para desfazer: para ele voltar, é só cadastrar de novo com o mesmo e-mail.",
+    "Excluir usuário",
+    function(){
+      if(travaBusy("usuario","Aguarde: já estou excluindo o operador...")) return;
+      var atual=userById(id);
+      if(!atual){ liberaBusy("usuario"); return; }
+      function done(){
+        state.users=state.users.filter(function(x){return x.id!==id;});
+        if(ui.editingUserId===id) ui.editingUserId="";
+        audit("Excluiu usuário", u.nome+" ("+u.email+")");
+        save(); render(); liberaBusy("usuario");
+        toast("Usuário excluído. O histórico de vendas e comissões foi mantido.");
+      }
+      if(fsMode()){
+        fbDb.collection("usuarios").doc(id).delete().then(done)
+        .catch(function(e){
+          liberaBusy("usuario");
+          var recusou=/permission-denied|PERMISSION_DENIED|unauthenticated/i
+            .test(((e&&e.code)||"")+" "+((e&&e.message)||""));
+          toast(recusou
+            ? "Não consegui excluir: o banco recusou. Este pode ser o administrador principal do sistema, que não pode ser excluído. O usuário continua na lista."
+            : "Não consegui excluir o usuário: "+fsErr(e)+" O usuário continua na lista.","err");
+        });
+        return;
+      }
+      done();
+    });
+}
 
 /* ============ Relatórios ============ */
 function groupSum(list,keyFn){
@@ -3475,7 +3544,7 @@ function viewRelatorios(){
     reportTable("Vendas por tipo",groupSum(list,function(t){return tipoLabel(t.tipo);}))+
     reportTable("Vendas por forma de pagamento",groupSum(list,function(t){return pagLabel(t.pagamento);}))+
     '</div><div>'+
-    reportTable("Vendas por vendedor",groupSum(list,function(t){return t.vendedorNome;}))+
+    reportTable("Vendas por vendedor",groupSum(list,function(t){return nomeVendedor(t);}))+
     reportTable("Vendas por lote",groupSum(list,function(t){var b=batchById(t.loteId);return b?b.nome:"—";}))+
     '</div></div>';
   html+=commissionSectionHtml();
@@ -3523,7 +3592,7 @@ function commissionGroups(list,keyFn,labelFn){
   list.forEach(function(t){
     if(t.cancelado||isCortesia(t)) return;
     var k=keyFn(t);
-    if(!m[k]){ m[k]={rotulo:labelFn(t),vendedorId:t.vendedorId,vendedorNome:t.vendedorNome,
+    if(!m[k]){ m[k]={rotulo:labelFn(t),vendedorId:t.vendedorId,vendedorNome:nomeVendedor(t),
       eventoId:t.eventoId,qtd:0,vendido:0,gerada:0,pendente:0,paga:0}; order.push(k); }
     var g=m[k], c=Number(t.comissaoValor)||0;
     g.qtd++; g.vendido+=Number(t.valor)||0; g.gerada+=c;
@@ -3575,7 +3644,7 @@ function commissionSectionHtml(){
   var estornadas=base.filter(function(t){return t.cancelado&&(Number(t.comissaoValor)||0)>0;});
   var estornadaValor=round2(estornadas.reduce(function(soma,t){return soma+(Number(t.comissaoValor)||0);},0));
   var vendedores={}, sellerOpts="";
-  commissionTickets().forEach(function(t){ vendedores[t.vendedorId]=t.vendedorNome; });
+  commissionTickets().forEach(function(t){ vendedores[t.vendedorId]=nomeVendedor(t); });
   Object.keys(vendedores).sort(function(a,b){return vendedores[a]<vendedores[b]?-1:1;}).forEach(function(id){
     sellerOpts+='<option value="'+esc(id)+'"'+(ui.commSellerId===id?" selected":"")+'>'+esc(vendedores[id])+'</option>';
   });
@@ -3613,14 +3682,14 @@ function commissionSectionHtml(){
     return html;
   }
   html+=commissionTableHtml("Comissão por vendedor",
-    commissionGroups(list,function(t){return t.vendedorId;},function(t){return t.vendedorNome;}),false);
+    commissionGroups(list,function(t){return t.vendedorId;},function(t){return nomeVendedor(t);}),false);
   html+=commissionTableHtml("Comissão por evento",
     commissionGroups(list,function(t){return t.eventoId;},
       function(t){ var e=eventById(t.eventoId); return e?e.nome:"Evento removido"; }),false);
   html+=commissionTableHtml(todas?"Detalhe por vendedor e evento — controle de pagamento":"Detalhe por evento",
     commissionGroups(list,function(t){return t.vendedorId+"|"+t.eventoId;},
       function(t){ var e=eventById(t.eventoId);
-        return (todas?t.vendedorNome+" · ":"")+(e?e.nome:"Evento removido"); }),true);
+        return (todas?nomeVendedor(t)+" · ":"")+(e?e.nome:"Evento removido"); }),true);
   if(todas)
     html+='<p class="small muted" style="margin-top:10px">“Marcar como paga” quita as comissões pendentes daquele vendedor naquele evento'+
       ((ui.commInicio||ui.commFim||ui.commStatus)?" <b>dentro dos filtros atuais</b>":"")+
@@ -3639,7 +3708,7 @@ function setCommissionPaid(vendedorId,eventoId,paga){
     return toast(paga?"Nenhuma comissão pendente desse vendedor nesse evento (com os filtros atuais)."
       :"Nenhuma comissão paga desse vendedor nesse evento (com os filtros atuais).","err");
   var total=round2(list.reduce(function(soma,t){return soma+(Number(t.comissaoValor)||0);},0));
-  var ev=eventById(eventoId), nome=list[0].vendedorNome;
+  var ev=eventById(eventoId), nome=nomeVendedor(list[0]);
   confirmModal(paga?"Marcar comissão como paga":"Desfazer pagamento de comissão",
     (paga?"Marcar como PAGA":"Voltar para pendente")+" a comissão de "+money(total)+" de "+nome+
     " no evento "+(ev?ev.nome:"")+" ("+list.length+" ingresso(s))?"+
@@ -3695,7 +3764,7 @@ function commissionCsvRows(list){
     var situacao=t.cancelado?"Estornada (ingresso cancelado)"
       :!((Number(t.comissaoValor)||0)>0)?"Sem comissao":t.comissaoPaga?"Paga":"Pendente";
     rows.push([t.codigo,t.comprador,e?e.nome:"",b?b.nome:"",tipoLabel(t.tipo),
-      (Number(t.valor)||0).toFixed(2).replace(".",","),pagLabel(t.pagamento),t.vendedorNome,
+      (Number(t.valor)||0).toFixed(2).replace(".",","),pagLabel(t.pagamento),nomeVendedor(t),
       ticketStatus(t),(Number(t.comissaoValor)||0).toFixed(2).replace(".",","),
       comissaoLabel(t),situacao,
       t.comissaoPagaEm?new Date(t.comissaoPagaEm).toLocaleString("pt-BR"):"",
@@ -3725,7 +3794,7 @@ function exportCSV(){
     var situacao=t.cancelado?"Estornada (ingresso cancelado)"
       :!((Number(t.comissaoValor)||0)>0)?"Sem comissao":t.comissaoPaga?"Paga":"Pendente";
     rows.push([t.codigo,t.comprador,whatsExibicao(t),emailExibicao(t),fmtCpf(cpfExibicao(t)),e?e.nome:"",b?b.nome:"",tipoLabel(t.tipo),
-      (Number(t.valor)||0).toFixed(2).replace(".",","),pagLabel(t.pagamento),t.vendedorNome,ticketStatus(t),t.entradas,
+      (Number(t.valor)||0).toFixed(2).replace(".",","),pagLabel(t.pagamento),nomeVendedor(t),ticketStatus(t),t.entradas,
       (Number(t.comissaoValor)||0).toFixed(2).replace(".",","),comissaoLabel(t),situacao,
       t.comissaoPagaEm?new Date(t.comissaoPagaEm).toLocaleString("pt-BR"):"",t.comissaoPagaPor||"",
       new Date(t.criadoEm).toLocaleString("pt-BR")]); });
@@ -5594,7 +5663,7 @@ function cancelTicketFirestore(t,motivo){
     t.cancelado=true; t.status="cancelado";
     t.canceladoEm=quando; t.canceladoPor=quem; t.canceladoPorId=quemId; t.motivoCancelamento=motivo;
     audit(isCortesia(t)?"Cancelou cortesia":"Cancelou ingresso",
-      t.codigo+" — "+t.comprador+" ("+tipoLabel(t.tipo)+", vendido por "+t.vendedorNome+
+      t.codigo+" — "+t.comprador+" ("+tipoLabel(t.tipo)+", vendido por "+nomeVendedor(t)+
       (isCortesia(t)?"":", "+money(t.valor))+
       ((Number(t.comissaoValor)||0)>0?", comissão estornada "+money(t.comissaoValor):"")+
       ", cancelado por "+quem+(motivo?", motivo: "+motivo:"")+")");
