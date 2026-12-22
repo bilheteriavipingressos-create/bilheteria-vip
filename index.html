@@ -285,10 +285,16 @@ tr:last-child td{border-bottom:0}
 .ticket-head h3{font-size:27px;text-transform:uppercase;margin:6px 0 3px;color:#fff}
 .ticket-body{padding:20px 22px}
 .ticket .perf{border-top:2px dashed var(--line-strong);padding-top:20px;
-  display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+  display:flex;flex-direction:column;gap:18px;align-items:center;text-align:center}
+.ticket .perf .row{justify-content:center}
 .qr-box{background:#fff;border:1px solid var(--line);padding:12px;border-radius:12px;display:inline-block;line-height:0}
 .qr-box img,.qr-box canvas{width:176px;height:176px}
 .qr-box.big img,.qr-box.big canvas{width:232px;height:232px}
+/* 2.31: ingresso online/virtual com QR em 70% da largura da tela
+   (teto de 420px em tela grande), margem branca ao redor. */
+.qr-box.qr-online{padding:12px}
+.qr-box.qr-online img,.qr-box.qr-online canvas{width:min(70vw,420px);height:min(70vw,420px);
+  display:block;image-rendering:pixelated}
 /* Pagamento Pix ao final da venda */
 .pix-card{border:2px solid var(--accent);max-width:640px}
 .pix-layout{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
@@ -1507,7 +1513,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.30</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.31</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -1705,7 +1711,7 @@ function afterRender(){
 }
 function drawQR(el, text){
   el.innerHTML="";
-  if(window.QRCode){ try{ new QRCode(el,{text:text,width:240,height:240,correctLevel:QRCode.CorrectLevel.M}); return; }catch(e){} }
+  if(window.QRCode){ try{ var tam=el.classList&&el.classList.contains("qr-online")?720:240; new QRCode(el,{text:text,width:tam,height:tam,correctLevel:QRCode.CorrectLevel.M}); return; }catch(e){} }
   el.innerHTML='<div style="color:#111;line-height:1.35;padding:18px;font-weight:800;word-break:break-all;max-width:200px">'+esc(text)+'</div>';
 }
 /* ============ Pagamento Pix ao final da venda ============
@@ -2985,8 +2991,8 @@ function ticketCardHtml(t,withActions){
     '<h3>'+esc(e?e.nome:"Evento")+'</h3>'+
     '<div class="small">'+fmtDT(e?e.inicio:"")+' · '+esc(e?(e.local||"Local a definir"):"")+
     (e&&e.observacoes?'<br>'+esc(e.observacoes):"")+'</div></div>'+
-    '<div class="ticket-body"><div class="perf"><div class="qr-box" data-qr="'+esc(qrContent(t))+'"></div>'+
-    '<div style="flex:1;min-width:210px"><div class="small muted">'+(isAvulso(t)?"Venda avulsa":(isCortesia(t)?"Convidado (cortesia)":"Comprador"))+'</div><b style="font-size:1.05rem">'+esc(t.comprador)+'</b>'+
+    '<div class="ticket-body"><div class="perf"><div class="qr-box qr-online" data-qr="'+esc(qrContent(t))+'"></div>'+
+    '<div style="width:100%"><div class="small muted">'+(isAvulso(t)?"Venda avulsa":(isCortesia(t)?"Convidado (cortesia)":"Comprador"))+'</div><b style="font-size:1.05rem">'+esc(t.comprador)+'</b>'+
     ((whatsExibicao(t)||emailExibicao(t)||digits(cpfExibicao(t)).length===11)
       ? '<div class="small muted" style="margin-top:4px">'+[whatsExibicao(t)?esc(fmtWhats(whatsExibicao(t))):"",
           emailExibicao(t)?esc(emailExibicao(t)):"",
@@ -4835,7 +4841,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.30",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.31",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
