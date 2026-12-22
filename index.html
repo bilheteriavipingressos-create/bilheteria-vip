@@ -307,6 +307,10 @@ tr:last-child td{border-bottom:0}
 /* 2.31: ingresso online/virtual com QR em 70% da largura da tela
    (teto de 420px em tela grande), margem branca ao redor. */
 .qr-box.qr-online{padding:12px}
+.codigo-entrada{text-align:center}
+.codigo-entrada .rotulo{font-size:.78rem;font-weight:800;letter-spacing:.14em;color:var(--muted)}
+.codigo-entrada .digitos{font-family:"Barlow Condensed","Barlow",sans-serif;font-size:3rem;font-weight:700;letter-spacing:.18em;line-height:1.05;white-space:nowrap}
+.codigo-entrada .bv{font-size:.85rem;color:var(--muted)}
 .qr-box.qr-online img,.qr-box.qr-online canvas{width:min(70vw,420px);height:min(70vw,420px);
   display:block;image-rendering:pixelated}
 /* Pagamento Pix ao final da venda */
@@ -1540,7 +1544,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.36</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.37</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -3010,6 +3014,16 @@ function sendEmailJs(ticketId){
     audit("Enviou ingresso por e-mail", t.codigo+" para "+t.email); save(); toast("E-mail enviado para "+t.email); })
   .catch(function(){ toast("Não consegui enviar automático. Use o botão “Enviar por e-mail”.","err"); });
 }
+/* 2.37: codigo de entrada em destaque logo abaixo do QR, em todas
+   as superficies (resultado da venda, Ver ingresso, pagina publica). */
+function codigoEntradaHtml(t){
+  if(codigo6Valido(t.codigo6))
+    return '<div class="codigo-entrada"><div class="rotulo">CÓDIGO DE ENTRADA</div>'+
+      '<div class="digitos">'+esc(t.codigo6)+'</div>'+
+      '<div class="bv">Digitar na portaria se o QR falhar · '+esc(t.codigo)+'</div></div>';
+  return '<div class="codigo-entrada"><div class="rotulo">CÓDIGO</div>'+
+    '<div class="digitos" style="font-size:1.6rem;letter-spacing:.06em">'+esc(t.codigo)+'</div></div>';
+}
 function ticketCardHtml(t,withActions){
   var e=eventById(t.eventoId), b=batchById(t.loteId), s=ticketStatus(t);
   var viewer=me(), commHtml="";
@@ -3025,6 +3039,7 @@ function ticketCardHtml(t,withActions){
     '<div class="small">'+fmtDT(e?e.inicio:"")+' · '+esc(e?(e.local||"Local a definir"):"")+
     (e&&e.observacoes?'<br>'+esc(e.observacoes):"")+'</div></div>'+
     '<div class="ticket-body"><div class="perf"><div class="qr-box qr-online" data-qr="'+esc(qrContent(t))+'"></div>'+
+    codigoEntradaHtml(t)+
     '<div style="width:100%"><div class="small muted">'+(isAvulso(t)?"Venda avulsa":(isCortesia(t)?"Convidado (cortesia)":"Comprador"))+'</div><b style="font-size:1.05rem">'+esc(t.comprador)+'</b>'+
     ((whatsExibicao(t)||emailExibicao(t)||digits(cpfExibicao(t)).length===11)
       ? '<div class="small muted" style="margin-top:4px">'+[whatsExibicao(t)?esc(fmtWhats(whatsExibicao(t))):"",
@@ -3032,9 +3047,7 @@ function ticketCardHtml(t,withActions){
           digits(cpfExibicao(t)).length===11?"CPF "+esc(maskCpfDisplay(cpfExibicao(t))):""]
           .filter(Boolean).join(" · ")+'</div>'
       : "")+
-    (codigo6Valido(t.codigo6)
-      ? '<div class="small muted" style="margin-top:6px">Código de 6 dígitos (digitar na portaria se o QR falhar)</div><b style="font-size:2rem;letter-spacing:.18em;line-height:1.1">'+esc(t.codigo6)+'</b><div class="small muted">'+esc(t.codigo)+'</div>'
-      : '<div class="small muted" style="margin-top:6px">Código</div><b style="letter-spacing:.06em">'+esc(t.codigo)+'</b>')+
+    ''+
     '<div class="small muted" style="margin-top:6px">'+esc(b?b.nome:"")+' · '+(isCortesia(t)?"Cortesia · R$ 0,00":money(t.valor)+' · '+pagLabel(t.pagamento))+'<br>'+(isCortesia(t)?"Emitida pelo administrador ":"Vendido por ")+esc(nomeVendedor(t))+'</div>'+
     (t.checkins&&t.checkins.length?'<div class="small muted" style="margin-top:8px">Entradas: '+t.checkins.map(function(c){
       return fmtTime(c.quando)+" ("+esc(c.porteiro)+")";}).join(" · ")+'</div>':"")+commHtml+
@@ -3056,10 +3069,14 @@ function ticketCardHtml(t,withActions){
       '</div>':"")+
     '</div></div></div></div>';
 }
-function showTicket(id){
+function showTicket(id,jaTentouCodigo6){
   var t=state.tickets.find(function(x){return x.id===id;}); if(!t) return;
   if(!ticketVisivelParaMim(t)&&!can("checkin")&&!can("buscarIngresso"))
     return toast("Você não tem permissão para ver este ingresso.","err");
+  if(!codigo6Valido(t.codigo6)&&!jaTentouCodigo6){
+    garantirCodigo6Ingressos([t]).then(function(){ showTicket(id,true); });
+    return;
+  }
   $("modal-root").innerHTML='<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal" style="background:transparent;border:0;box-shadow:none;padding:0">'+
     ticketCardHtml(t,true)+
     '<div class="row" style="justify-content:center"><button class="btn" onclick="closeModal()">Fechar</button></div></div></div>';
@@ -3601,7 +3618,7 @@ function cupomHtml(t,via,vias,teste){
       '</div>'+
       '<div class="c-codigos">'+
         (tem6
-          ?'<div class="c-codigo-lbl">Código de 6 dígitos</div>'+
+          ?'<div class="c-codigo-lbl">Código de entrada</div>'+
            '<div class="c-codigo6">'+esc(t.codigo6)+'</div>'+
            '<div class="c-bv"><div class="num">'+esc(t.codigo)+'</div></div>'
           :'<div class="c-codigo-lbl">Código do ingresso</div>'+
@@ -3638,6 +3655,21 @@ function printTickets(ids){
     return state.tickets.find(function(x){return x.id===id;});
   }).filter(function(t){ return t&&!t.cancelado&&ticketVisivelParaMim(t); });
   if(!tickets.length) return toast("Nenhum ingresso válido para imprimir (ingresso cancelado não imprime cupom).","err");
+  /* 2.37: cupom sem codigo de 6 digitos nao sai em silencio: relê/
+     regulariza antes; se nao der, o operador confirma. */
+  if(tickets.some(function(t){return !codigo6Valido(t.codigo6);})){
+    garantirCodigo6Ingressos(tickets).then(function(){
+      if(tickets.every(function(t){return codigo6Valido(t.codigo6);}))
+        printTickets(ids);
+      else confirmModal("Ingresso sem código de 6 dígitos",
+        "Este ingresso ainda não tem o código de entrada de 6 dígitos e não consegui regularizar agora (sem internet ou sem ser administrador). O QR Code continua valendo na portaria. Imprimir mesmo assim, só com o código BV?",
+        "Imprimir mesmo assim",function(){ printTicketsDireto(tickets); });
+    });
+    return;
+  }
+  printTicketsDireto(tickets);
+}
+function printTicketsDireto(tickets){
   var vias=viasCupomAtual(), html="";
   tickets.forEach(function(t){ for(var v=1;v<=vias;v++) html+=cupomHtml(t,v,vias,false); });
   audit("Imprimiu cupom",tickets.length+" cupom(ns) papel "+papelCupomAtual()+"mm"+
@@ -3737,7 +3769,7 @@ function ticketListHtml(list){
       ' (mais recentes)':"")+'</p>'+
   '<div class="table-wrap"><table><tr><th>Comprador</th><th>Evento / Lote</th><th>Tipo</th><th>Valor</th><th>Vendedor</th><th>Status</th><th>Ações</th></tr>'+
   pagina.map(function(t){ var e=eventById(t.eventoId), b=batchById(t.loteId);
-    return '<tr><td><b>'+esc(t.comprador)+'</b><div class="small muted">'+(codigo6Valido(t.codigo6)?'código <b>'+esc(t.codigo6)+'</b> · ':"")+esc(t.codigo)+(whatsExibicao(t)?' · '+esc(whatsExibicao(t)):"")+'</div></td>'+
+    return '<tr><td><b>'+esc(t.comprador)+'</b><div class="small muted">'+(codigo6Valido(t.codigo6)?'código de entrada <b>'+esc(t.codigo6)+'</b> · ':"")+esc(t.codigo)+(whatsExibicao(t)?' · '+esc(whatsExibicao(t)):"")+'</div></td>'+
     '<td>'+esc(e?e.nome:"—")+'<div class="small muted">'+esc(b?b.nome:"")+'</div></td>'+
     '<td>'+tipoLabel(t.tipo)+(isCortesia(t)?' <span class="badge gold">CORTESIA</span>':"")+'</td><td>'+(isCortesia(t)?"R$ 0,00":money(t.valor))+'<div class="small muted">'+pagLabel(t.pagamento)+'</div>'+
     ((Number(t.comissaoValor)||0)>0&&me()&&me().perfil!=="porteiro"&&(t.vendedorId===me().id||can("comissoes"))
@@ -4872,7 +4904,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.36",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.37",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
@@ -5890,6 +5922,46 @@ function repararLotesLegadosAdmin(){
       toast(falhas+" lote(s) antigo(s) não puderam ser regularizados agora. Recarregue a página como administrador para tentar de novo; se continuar, confira os lotes em Eventos.","err");
   });
 }
+/* 2.37: garante o codigo de entrada antes de mostrar/imprimir.
+   Relê o ingresso do banco (o codigo pode ja existir la) e, se
+   realmente nao tiver e for administrador, regulariza de verdade
+   (ingresso + publico + reserva, unico por evento), igual a
+   migracao. Nunca inventa numero fora do banco. */
+function garantirCodigo6Um(t,tentativa){
+  tentativa=tentativa||0;
+  return fbDb.collection("ingressos").doc(t.id).get().then(function(snap){
+    if(!snap.exists) return;
+    var cur=snap.data();
+    if(codigo6Valido(cur.codigo6)){ t.codigo6=cur.codigo6; return; }
+    if(!isAdmin()) return;
+    t.codigo6=genCode6(t.eventoId);
+    var batch=fbDb.batch();
+    batch.update(fbDb.collection("ingressos").doc(t.id),{codigo6:t.codigo6});
+    if(/^[A-Za-z0-9_-]{1,200}$/.test(t.token||""))
+      batch.set(fbDb.collection("ingressosPublicos").doc(t.token),publicDoc(t));
+    batch.set(fbDb.collection("codigos6").doc(reservaCodigo6Id(t)),reservaCodigo6Doc(t));
+    return batch.commit().catch(function(e){
+      delete t.codigo6;
+      if(tentativa<5) return garantirCodigo6Um(t,tentativa+1);
+      throw e;
+    });
+  }).catch(function(){ if(!codigo6Valido(t.codigo6)) delete t.codigo6; });
+}
+function garantirCodigo6Ingressos(tickets){
+  var faltando=(tickets||[]).filter(function(t){return t&&!codigo6Valido(t.codigo6);});
+  if(!faltando.length) return Promise.resolve(true);
+  if(!fsMode()){
+    atribuirCodigo6Faltantes(); save(false);
+    return Promise.resolve(faltando.every(function(t){return codigo6Valido(t.codigo6);}));
+  }
+  var cadeia=Promise.resolve();
+  faltando.forEach(function(t){
+    cadeia=cadeia.then(function(){ return garantirCodigo6Um(t); });
+  });
+  return cadeia.then(function(){
+    return faltando.every(function(t){return codigo6Valido(t.codigo6);});
+  });
+}
 var migrandoCodigo6=false, migracaoCodigo6Avisada=false, migracaoCodigo6Tentada=false;
 function migrarCodigo6Admin(){
   repararLotesLegadosAdmin();
@@ -6697,6 +6769,20 @@ function doSellFirestoreInterno(ev,batch,d){
   }
   function finalizarVenda(feitos,parcialErro){
     feitos.forEach(function(t){ if(semCodigo6Ids[t.id]) delete t.codigo6; });
+    /* 2.37: venda que caiu no fallback sem codigo6 nao fica sem
+       numero: administrador regulariza na hora, antes do
+       resultado/cupom automatico. */
+    var chaveTentativa=feitos.map(function(t){return t.id;}).join(",");
+    finalizarVenda._tentou=finalizarVenda._tentou||{};
+    if(feitos.some(function(t){return !codigo6Valido(t.codigo6);})
+        &&isAdmin()&&fsMode()&&!finalizarVenda._tentou[chaveTentativa]){
+      finalizarVenda._tentou[chaveTentativa]=true;
+      garantirCodigo6Ingressos(feitos).then(function(ok){
+        if(ok) semCodigo6=false;
+        finalizarVenda(feitos,parcialErro);
+      });
+      return;
+    }
     var qtdFeita=feitos.length;
     var valorFeito=round2(precoUnit*qtdFeita);
     /* Ingresso virtual em blocos de 5, gravacao separada. */
@@ -6769,7 +6855,7 @@ function doSellFirestoreInterno(ev,batch,d){
       audit("Gerou ingresso",qtdFeita+"x "+TYPE_LABEL[tipo]+" para "+d.nome+" ("+ev.nome+", "+pagLabel(d.pag)+", "+money(valorFeito)+(aplicadoFeito>0?", crédito "+d.credito.codigo+" abatido "+money(aplicadoFeito)+", a pagar "+money(liquidoFeito):"")+(commTotal>0?", comissão "+money(commTotal):"")+")");
     save(); render(); ui.sellDraftLimpar=false;
     setTimeout(function(){ liberaBusy("venda"); },700);
-    if(semCodigo6) toast("Venda feita sem o código de 6 dígitos: publique as regras novas do banco e abra o sistema como administrador para o ingresso ganhar o número.","err");
+    if(semCodigo6) toast("Venda feita sem o código de 6 dígitos: abra o sistema como administrador e atualize, ou imprima/veja o ingresso para regularizar.","err");
     if(semPublico) toast("Venda feita, mas o ingresso virtual público não foi criado no banco. O QR/código da portaria funciona; o administrador regulariza o público ao abrir o sistema.","err");
     if(!avulsa&&!can("clientes")) toast("Venda sem cadastro de cliente: seu usuário não tem a permissão Clientes.","err");
     toast(avulsa
@@ -7520,11 +7606,9 @@ function fetchPublicTicket(){
       '<span class="badge '+(s==="ativo"?"green":s==="parcial"||s==="devolvido"?"yellow":s==="cancelado"?"red":s==="credito"?"gold":"")+'">'+esc(sLbl)+'</span></div>'+
       '<h3>'+esc(p.eventoNome)+'</h3>'+
       '<div class="small">'+fmtDT(p.inicio)+' · '+esc(p.local||"Local a definir")+(p.observacoes?'<br>'+esc(p.observacoes):"")+'</div></div>'+
-      '<div class="ticket-body"><div class="perf"><div class="qr-box big" data-qr="'+esc(qrContent({token:m[1]}))+'"></div>'+
-      '<div style="flex:1;min-width:200px"><div class="small muted">'+(p.comprador===AVULSO_NOME?"Venda avulsa":(p.tipo==="cortesia"?"Convidado (cortesia)":"Comprador"))+'</div><b style="font-size:1.05rem">'+esc(p.comprador)+'</b>'+
-      (codigo6Valido(p.codigo6)
-        ? '<div class="small muted" style="margin-top:6px">Código de 6 dígitos (digitar na portaria se o QR falhar)</div><b style="font-size:2rem;letter-spacing:.18em;line-height:1.1">'+esc(p.codigo6)+'</b><div class="small muted">'+esc(p.codigo)+'</div>'
-        : '<div class="small muted" style="margin-top:6px">Código</div><b style="letter-spacing:.06em">'+esc(p.codigo)+'</b>')+
+      '<div class="ticket-body"><div class="perf"><div class="qr-box qr-online" data-qr="'+esc(qrContent({token:m[1]}))+'"></div>'+
+      codigoEntradaHtml(p)+
+      '<div style="width:100%"><div class="small muted">'+(p.comprador===AVULSO_NOME?"Venda avulsa":(p.tipo==="cortesia"?"Convidado (cortesia)":"Comprador"))+'</div><b style="font-size:1.05rem">'+esc(p.comprador)+'</b>'+
       '</div></div></div></div>'+
       '<p class="small muted" style="text-align:center;margin-top:14px">Apresente este QR Code na portaria. Não compartilhe: depois da primeira entrada ele não libera de novo.</p></div>';
     afterRender();
