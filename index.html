@@ -236,6 +236,12 @@ label{font-size:.85rem;font-weight:600;color:var(--muted);display:block;margin:0
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .acoes-nu{display:flex;gap:6px;flex-wrap:nowrap;align-items:stretch;min-width:216px}
 .acoes-nu .btn{flex:1 1 0;min-width:0;padding:7px 4px;font-size:12px;line-height:1.15;text-align:center;white-space:normal}
+/* 2.30: no celular (texto acima dos botoes), 12px de respiro */
+@media(max-width:640px){
+  .acoes-nu{margin-top:12px}
+  .botoes-lote-nu{margin-top:12px}
+  .acao-nu-unica{margin-top:12px}
+}
 .row.between{justify-content:space-between}
 table{width:100%;border-collapse:collapse;font-size:.95rem}
 th,td{text-align:left;padding:11px 8px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -1501,7 +1507,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.29</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.30</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -3173,7 +3179,7 @@ function viewNaoUtilizados(){
         '<div class="small muted">'+fmtDT(e?e.inicio:"")+' · '+ts.length+
         ' ingresso(s) não utilizado(s) · total '+money(total)+'</div></div>'+
         (podeExecutarDevolucao()
-          ? '<div class="row">'+
+          ? '<div class="row botoes-lote-nu">'+
             '<button class="btn small" onclick="abrirDevolucaoEvento('+jsArg(eventoId)+',\'parcial\')">Devolução parcial do evento</button>'+
             '<button class="btn small primary" onclick="abrirDevolucaoEvento('+jsArg(eventoId)+',\'credito\')">Virar crédito do evento</button>'+
             '</div>'
@@ -3207,7 +3213,7 @@ function viewNaoUtilizados(){
         var e=eventById(t.eventoId);
         return '<tr><td><b>'+esc(t.comprador)+'</b></td><td>'+esc(e?e.nome:"Evento")+'</td>'+
           '<td>'+(codigo6Valido(t.codigo6)?'<b>'+esc(t.codigo6)+'</b><div class="small muted">'+esc(t.codigo)+'</div>':esc(t.codigo))+'</td>'+
-          '<td><button class="btn small" onclick="abrirCheckinManual('+jsArg(t.id)+')">Check-in manual</button></td></tr>';
+          '<td><button class="btn small acao-nu-unica" onclick="abrirCheckinManual('+jsArg(t.id)+')">Check-in manual</button></td></tr>';
       }).join("")+'</table></div></div>';
   }
   if(state.credits.length){
@@ -4829,7 +4835,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.29",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.30",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
