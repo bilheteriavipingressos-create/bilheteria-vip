@@ -1544,7 +1544,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.37</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.38</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -4489,11 +4489,31 @@ function viewRelatorios(){
     reportTable("Vendas por lote",groupSum(list,function(t){var b=batchById(t.loteId);return b?b.nome:"—";}))+
     '</div></div>';
   html+=commissionSectionHtml(false);
-  var chks=filtrarEscopo(state.checkins,escopo);
-  if(chks.length){
-    var byHour={}, byPorter={};
-    chks.forEach(function(c){ var h=new Date(c.quando).getHours()+"h"; byHour[h]=(byHour[h]||0)+1;
-      byPorter[c.porteiro]=(byPorter[c.porteiro]||0)+1; });
+  /* 2.38 economia: entradas por hora/porteiro derivam dos
+     registros de check-in dentro dos proprios ingressos do
+     escopo, nao da lista de checkins carregada (limitada a 50)
+     — o relatorio nao encolhe junto com o limite. */
+  var byHour={}, byPorter={}, temEntradas=false;
+  listAll.forEach(function(t){
+    var regs=Array.isArray(t.checkins)?t.checkins:[], somados=0;
+    regs.forEach(function(c){
+      if(!c||!(Number(c.quando)>0)) return;
+      var qtd=Math.min(2,Math.max(1,Number(c.qtd)||1));
+      somados+=qtd; temEntradas=true;
+      var h=new Date(c.quando).getHours()+"h";
+      byHour[h]=(byHour[h]||0)+qtd;
+      var por=c.porteiro||"—";
+      byPorter[por]=(byPorter[por]||0)+qtd;
+    });
+    var ent=Number(t.entradas)||0;
+    if(!somados&&ent>0&&Number(t.ultimoCheckinEm)>0){
+      temEntradas=true;
+      var h2=new Date(t.ultimoCheckinEm).getHours()+"h";
+      byHour[h2]=(byHour[h2]||0)+ent;
+      byPorter["—"]=(byPorter["—"]||0)+ent;
+    }
+  });
+  if(temEntradas){
     html+='<div class="grid2" style="align-items:start"><div class="card section"><h3>Entradas por hora</h3>'+
       Object.keys(byHour).sort().map(function(h){return '<div class="row between" style="padding:7px 0;border-bottom:1px solid var(--line)"><span>'+h+'</span><b>'+byHour[h]+'</b></div>';}).join("")+'</div>'+
       '<div class="card section"><h3>Entradas por porteiro</h3>'+
@@ -4904,7 +4924,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.37",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.38",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
@@ -5973,7 +5993,11 @@ function migrarCodigo6Admin(){
   var alterados=atribuirCodigo6Faltantes();
   var chaveFlag="bilheteria_codigo6_reservas_"+firebaseProjectId();
   var garantirReservas=false;
-  try{ garantirReservas=!localStorage.getItem(chaveFlag); }catch(e){}
+  /* Conferir reserva de todos rele 1 documento por ingresso:
+     so quando a varredura completa esta devida (2.38). Quem
+     esta sem codigo (pontual) migra independente da trava. */
+  try{ garantirReservas=!localStorage.getItem(chaveFlag)
+    &&regularizacaoCompletaDevida(); }catch(e){}
   if(!alterados.length&&!garantirReservas) return;
   migracaoCodigo6Tentada=true;
   migrandoCodigo6=true;
@@ -6092,6 +6116,43 @@ function migrarCodigo6Admin(){
    codigo, token e codigo6. O que nao da para regularizar (ex.:
    cliente com WhatsApp invalido) e avisado, nunca apagado. */
 var regularizacaoFeita={}, regularizandoLegados=false;
+/* 2.38 economia de leituras: a varredura completa (secao
+   publicos rele 1 documento por ingresso historico) roda no
+   maximo 1x a cada 24h por navegador/conta/versao, nao a cada
+   recarregamento. Primeira abertura da versao roda uma vez.
+   Falha (cota/rede) so tenta de novo apos a renovacao da cota
+   gratuita (~05h America/Fortaleza = 08h UTC), sem loop a cada
+   recarregamento. Caminhos pontuais (garantir codigo ao
+   ver/imprimir, venda fallback) nao dependem da trava. */
+function travaRegularizacaoChave(){
+  return "bilheteria_regularizacao_"+firebaseProjectId()+"_"+
+    (fbAuthUser?fbAuthUser.uid:"")+"_v2.38";
+}
+function travaRegularizacaoLer(){
+  try{ return JSON.parse(localStorage.getItem(
+    travaRegularizacaoChave())||"{}")||{}; }catch(e){ return {}; }
+}
+function travaRegularizacaoGravar(campo,valor){
+  try{
+    var t=travaRegularizacaoLer(); t[campo]=valor;
+    localStorage.setItem(travaRegularizacaoChave(),JSON.stringify(t));
+  }catch(e){}
+}
+function proximaRenovacaoCota(ms){
+  var d=new Date(ms);
+  var cand=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),
+    d.getUTCDate(),8,0,0,0); /* 05h Fortaleza (UTC-3) */
+  if(cand<=ms) cand+=24*3600*1000;
+  return cand;
+}
+function regularizacaoCompletaDevida(){
+  var t=travaRegularizacaoLer(), agora=Date.now();
+  var concluida=Number(t.concluida)||0, tentativa=Number(t.tentativa)||0;
+  if(concluida>0&&agora-concluida<24*3600*1000) return false;
+  if(tentativa>concluida&&agora<proximaRenovacaoCota(tentativa))
+    return false;
+  return true;
+}
 function docDifere(raw,clean){
   var chaves={};
   Object.keys(raw||{}).forEach(function(k){ if(k!=="id") chaves[k]=true; });
@@ -6128,6 +6189,13 @@ function gravarOpsChunk10(ops){
 }
 function regularizarLegadosAdmin(){
   if(!fbDb||!fbAuthUser||!isAdmin()||!fsMode()||regularizandoLegados) return;
+  /* So comeca a rodada completa com todas as secoes vindas do
+     servidor, para a trava diaria nao marcar como feita uma
+     rodada pela metade; e so quando a trava diaria permite. */
+  if(!servidorCarregado.configuracoes||!rawServidor.usuarios||
+     !rawServidor.eventos||!rawServidor.clientes||
+     !rawServidor.ingressos) return;
+  if(!regularizacaoCompletaDevida()) return;
   var secoes=[];
   function secao(nome,pronta,fn){
     if(!regularizacaoFeita[nome]&&pronta) secoes.push([nome,fn]);
@@ -6206,6 +6274,7 @@ function regularizarLegadosAdmin(){
   });
   if(!secoes.length) return;
   secoes.forEach(function(s2){ regularizacaoFeita[s2[0]]=true; });
+  travaRegularizacaoGravar("tentativa",Date.now());
   regularizandoLegados=true;
   var totalFeitos=0,totalFalhas=0,totalInvalidos=0, cadeia=Promise.resolve();
   secoes.forEach(function(s2){
@@ -6218,12 +6287,17 @@ function regularizarLegadosAdmin(){
   });
   cadeia.then(function(){
     regularizandoLegados=false;
+    /* So marca concluida sem falha: com falha (cota/rede/doc
+       recusado), a tentativa registrada segura a proxima rodada
+       ate a renovacao da cota, sem loop a cada recarregamento. */
+    if(!totalFalhas)
+      travaRegularizacaoGravar("concluida",Date.now());
     if(totalFeitos)
       toast(totalFeitos+" registro(s) antigo(s) regularizado(s) no banco (perfil/config/eventos/clientes/ingressos/público), sem perder dados.");
     if(totalInvalidos)
       toast(totalInvalidos+" cliente(s) antigo(s) continuam fora do formato e NÃO sincronizam: confira o cadastro em Clientes (ex.: WhatsApp inválido). Nada foi apagado.","err");
     if(totalFalhas)
-      toast(totalFalhas+" registro(s) antigo(s) não puderam ser regularizados agora. Recarregue a página como administrador para tentar de novo.","err");
+      toast(totalFalhas+" registro(s) antigo(s) não puderam ser regularizados agora. O sistema tenta de novo sozinho depois das 5h; nada foi apagado.","err");
   });
 }
 function startListeners(){
@@ -6329,10 +6403,10 @@ function startListeners(){
     on("ingressos",fbDb.collection("ingressos").where("vendedorId","==",fbAuthUser.uid),
       function(snap){ state.tickets=snapToArray(snap); save(false); });
   if(u && (can("checkin")||can("verContador")||can("relatorios")||can("verTodasVendas")))
-    on("checkins",fbDb.collection("checkins").orderBy("quando","desc").limit(300),
+    on("checkins",fbDb.collection("checkins").orderBy("quando","desc").limit(50),
       function(snap){ state.checkins=snapToArray(snap); save(false); });
   if(u && can("relatorios"))
-    on("auditoria",fbDb.collection("auditoria").orderBy("quando","desc").limit(300),
+    on("auditoria",fbDb.collection("auditoria").orderBy("quando","desc").limit(60),
       function(snap){
         var locais=state.audit.filter(function(a){return !a.sincronizado;});
         state.audit=snapToArray(snap).map(function(a){ a.sincronizado=true; return a; });
