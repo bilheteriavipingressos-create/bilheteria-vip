@@ -368,6 +368,9 @@ html[data-theme="dark"] .port-head{background:#17191D}
 .port-liberar{width:100%;min-height:64px;font-size:1.2rem;font-weight:800;border-radius:14px;
   border:0;background:var(--green);color:#fff;cursor:pointer;margin:6px 0}
 .port-liberar:disabled{opacity:.55;cursor:wait}
+.port-liberar.duas{background:var(--green-soft);color:var(--green-text);
+  border:2px solid var(--green)}
+.port-dica{text-align:center;font-weight:700;font-size:1rem;margin:12px 0 2px}
 .port-grande{width:100%;min-height:56px;font-size:1.05rem;margin:6px 0}
 .port-resultado{text-align:center;padding:26px 16px}
 .port-check{width:112px;height:112px;border-radius:50%;background:var(--green);color:#fff;
@@ -1649,7 +1652,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.43</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.44</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -3502,26 +3505,36 @@ function abrirCheckinManual(id){
   var qtd=qtdCheckinManual(t);
   if(qtd<=0) return toast("Ingresso já utilizado: entrada já registrada.","err");
   var e=eventById(t.eventoId);
+  /* Casal com 2 restantes (2.44): mesma escolha da portaria. */
+  var casalDuas=t.tipo==="casal"&&(Number(t.entradas)||0)===0
+    &&state.config.casalEntradasSeparadas;
   window._checkinManual={id:id,qtd:qtd};
   $("modal-root").innerHTML='<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal">'+
     '<h3 style="font-size:1.12rem;margin-bottom:8px">Check-in manual</h3>'+
     '<p class="muted"><b>'+esc(t.comprador)+'</b> ('+tipoLabel(t.tipo)+', '+esc(t.codigo)+')'+
     (e?' — evento <b>'+esc(e.nome)+'</b>':"")+'.</p>'+
-    '<p class="small muted" style="margin-top:10px">Marcar <b>'+qtd+' entrada(s)</b> manualmente, mesmo com o evento já terminado? '+
+    '<p class="small muted" style="margin-top:10px">Marcar <b>'+(casalDuas?"1 pessoa ou as 2 pessoas":qtd+" entrada(s)")+'</b> manualmente, mesmo com o evento já terminado? '+
     'É uma <b>exceção administrativa</b> ao bloqueio da portaria. O ingresso sai dos não utilizados e <b>não pode mais</b> ter devolução parcial nem virar crédito.</p>'+
-    '<div class="row" style="justify-content:flex-end;margin-top:18px">'+
+    '<div class="row" style="justify-content:flex-end;margin-top:18px;flex-wrap:wrap">'+
     '<button class="btn ghost" onclick="closeModal()">Voltar</button>'+
-    '<button class="btn primary" onclick="confirmarCheckinManual()">Marcar entrada</button>'+
+    (casalDuas
+      ? '<button class="btn primary" onclick="confirmarCheckinManual(1)">Marcar 1 pessoa</button>'+
+        '<button class="btn primary" onclick="confirmarCheckinManual(2)">Marcar as 2</button>'
+      : '<button class="btn primary" onclick="confirmarCheckinManual()">Marcar entrada</button>')+
     '</div></div></div>';
 }
-function confirmarCheckinManual(){
+function confirmarCheckinManual(qtdEscolhida){
   var m=window._checkinManual; window._checkinManual=null;
   closeModal();
   if(!m) return;
   var t=state.tickets.find(function(x){return x.id===m.id;});
   var motivo=motivoCheckinManual(t);
   if(motivo) return toast(motivo,"err");
-  doCheckin(t,Math.min(m.qtd,qtdCheckinManual(t)),{manual:true});
+  var restante=(t.tipo==="casal"?2:1)-Math.max(0,Number(t.entradas)||0);
+  var qtd=qtdEscolhida?Math.min(Math.max(1,qtdEscolhida),restante)
+    :Math.min(m.qtd,qtdCheckinManual(t));
+  if(qtd<=0) return toast("Ingresso já utilizado: entrada já registrada.","err");
+  doCheckin(t,qtd,{manual:true});
 }
 function abrirDevolucaoIngresso(id,tipo){ abrirDevolucao([id],tipo); }
 function abrirDevolucaoEvento(eventoId,tipo){
@@ -4139,21 +4152,29 @@ function portBloquear(kind,titulo,detalhe){
   ui.portProcessando=false; ui.pendingCasal=null;
   beep(false); portIr("bloqueio");
 }
-function portLiberar(id){
+function portLiberar(id,qtdEscolhida){
   if(ui.portProcessando) return;
   var t=state.tickets.find(function(x){return x.id===id;});
   if(!t) return;
   var max=t.tipo==="casal"?2:1;
-  var qtd=(t.tipo==="casal"&&state.config.casalEntradasSeparadas)
-    ?1:Math.max(1,max-(Number(t.entradas)||0));
+  var restante=Math.max(0,max-(Number(t.entradas)||0));
+  /* Casal (2.44): o porteiro escolhe liberar 1 pessoa ou as 2
+     de uma vez; sem escolha (caminho antigo), 1 por vez quando
+     as entradas separadas estao ligadas. */
+  var qtd=qtdEscolhida
+    ?Math.min(Math.max(1,qtdEscolhida),restante)
+    :(t.tipo==="casal"&&state.config.casalEntradasSeparadas)
+      ?1:Math.max(1,restante);
+  if(qtd<=0) return;
   ui.portProcessando=true; render();
   doCheckin(t,qtd);
 }
-function portMostrarLiberado(t,aviso){
+function portMostrarLiberado(t,aviso,qtd){
   var max=t.tipo==="casal"?2:1;
   ui.portLiberado={nome:portNome(t),
     tipo:isCortesia(t)?"Cortesia":tipoLabel(t.tipo),
-    entradas:Number(t.entradas)||0,max:max,quando:Date.now(),aviso:aviso||""};
+    entradas:Number(t.entradas)||0,max:max,qtd:qtd||1,
+    quando:Date.now(),aviso:aviso||""};
   ui.portProcessando=false; ui.pendingCasal=null; ui.checkResult=null;
   beep(true); portIr("liberado");
 }
@@ -4281,10 +4302,27 @@ function portViewConferir(t,evSelecionado,evs){
       html+='<span class="port-selo amarelo">Entrada '+(entradas+1)+' de 2 · falta '+(2-entradas)+(2-entradas===1?" pessoa":" pessoas")+'</span>';
   }
   html+='</div>';
-  if(!bloqueio&&can("checkin"))
-    html+='<button class="port-liberar" '+(ui.portProcessando?"disabled":"")+
-      ' onclick="portLiberar('+jsArg(t.id)+')">'+
-      (ui.portProcessando?"Liberando…":"LIBERAR ENTRADA")+'</button>';
+  if(!bloqueio&&can("checkin")){
+    var restante=max-entradas;
+    var dis=ui.portProcessando?"disabled":"";
+    var rot=function(txt){return ui.portProcessando?"Liberando…":txt;};
+    if(t.tipo==="casal"&&restante===2&&state.config.casalEntradasSeparadas){
+      html+='<div class="port-dica">O casal chegou junto ou separado? Escolha:</div>'+
+        '<button class="port-liberar" '+dis+
+        ' onclick="portLiberar('+jsArg(t.id)+',1)">'+rot("LIBERAR 1 PESSOA")+'</button>'+
+        '<button class="port-liberar duas" '+dis+
+        ' onclick="portLiberar('+jsArg(t.id)+',2)">'+rot("LIBERAR AS 2 PESSOAS")+'</button>';
+    }else if(t.tipo==="casal"&&restante===2){
+      html+='<button class="port-liberar" '+dis+
+        ' onclick="portLiberar('+jsArg(t.id)+',2)">'+rot("LIBERAR AS 2 PESSOAS")+'</button>';
+    }else if(t.tipo==="casal"&&restante===1){
+      html+='<button class="port-liberar" '+dis+
+        ' onclick="portLiberar('+jsArg(t.id)+',1)">'+rot("LIBERAR 1 PESSOA (última)")+'</button>';
+    }else{
+      html+='<button class="port-liberar" '+dis+
+        ' onclick="portLiberar('+jsArg(t.id)+',1)">'+rot("LIBERAR ENTRADA")+'</button>';
+    }
+  }
   else if(!bloqueio)
     html+='<div class="notice"><span class="dot"></span><div>Seu perfil pode buscar, mas não liberar entrada. Chame quem tem permissão de check-in.</div></div>';
   html+='<button class="btn port-grande" onclick="portVoltar()">Não é esse cliente — voltar</button></div>';
@@ -4310,7 +4348,7 @@ function portViewLiberado(ev,evs){
     '<div class="port-resultado"><div class="port-check">'+PORT_ICONES.check+'</div>'+
     '<div style="font-size:1.75rem;font-weight:800;color:var(--green-text)">Entrada liberada!</div>'+
     '<div style="font-size:1.4rem;font-weight:800;margin-top:6px;overflow-wrap:anywhere">'+esc(l.nome)+'</div>'+
-    '<div class="muted">'+esc(l.tipo)+(l.max===2?' · entrada '+l.entradas+' de 2':"")+
+    '<div class="muted">'+esc(l.tipo)+(l.max===2&&l.qtd===2?' · 2 entradas liberadas':l.max===2?' · entrada '+l.entradas+' de 2':"")+
     ' · às '+esc(fmtTime(l.quando))+'</div>';
   if(l.max===2&&l.entradas<2)
     html+='<span class="port-selo amarelo" style="max-width:340px;margin-left:auto;margin-right:auto">Falta 1 pessoa do casal</span>';
@@ -4574,7 +4612,7 @@ function doCheckinLocal(t,qtd,manual){
     return;
   }
   save(); liberaBusy("checkin");
-  portMostrarLiberado(t,"");
+  portMostrarLiberado(t,"",qtd);
 }
 </script>
 <script>
@@ -5330,7 +5368,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.43",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.44",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
@@ -7420,7 +7458,7 @@ function doCheckinFirestore(t,qtd,manual){
     save(); liberaBusy("checkin");
     portMostrarLiberado(t,semPublico
       ? "Aviso: o ingresso virtual público não atualizou no banco; a entrada vale do mesmo jeito."
-      : "");
+      : "",qtd);
   }).catch(function(e){
     liberaBusy("checkin"); ui.portProcessando=false;
     if(e.message==="JA_UTILIZADO"){
