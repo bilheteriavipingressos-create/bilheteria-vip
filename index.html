@@ -577,24 +577,24 @@ var ui = {view:"painel", menuOpen:false, menuCollapsed:false, sellType:"masculin
    nem tenta vender/sincronizar: ele guia para concluir o login do banco. */
 var fbProfileOk=false, fbProfileUid="";
 
-/* ============ Escopo por evento (2.21) ============
-   Painel e Relatorios mostram um recorte de eventos, sem apagar
-   nem mover nada no banco: "ativos" (padrao do Painel), "todos"
-   (padrao dos Relatorios, para nao esconder comissao pendente
-   antiga) ou um evento pelo id. Evento ATIVO = vendas abertas ou
-   encerradas; ENCERRADO = arquivado (sai do padrao do Painel e
-   continua acessivel pelo seletor); rascunho e cancelado tambem
+/* ============ Escopo por evento (2.21; Painel fixo 2.22) ============
+   Painel exibe SOMENTE eventos ativos (pedido do Jackson): sem
+   seletor, somando todos os ativos; escolha salva antiga do
+   Painel (Todos/arquivado) e ignorada e limpa. Relatorios mantem
+   o seletor completo: "todos" (padrao, para nao esconder comissao
+   pendente antiga), "ativos" ou um evento pelo id — e la que o
+   arquivado continua consultavel. Evento ATIVO = vendas abertas
+   ou encerradas; ENCERRADO = arquivado; rascunho e cancelado
    ficam fora dos ativos. Arquivar e so o status "encerrado" que
-   ja existe: nenhum campo novo, nenhuma migracao. A escolha fica
-   so neste navegador (localStorage), separada Painel x Relatorios;
-   se o evento escolhido sumir, volta ao padrao da tela. */
+   ja existe: nenhum campo novo, nenhuma migracao. */
 var ESCOPO_PAINEL_KEY="bilheteriaVipPainelEscopo";
 var ESCOPO_REL_KEY="bilheteriaVipRelatorioEscopo";
 function escopoGuardado(chave,padrao){
   try{ var v=localStorage.getItem(chave); if(v) return v; }catch(e){}
   return padrao;
 }
-ui.painelEscopo=escopoGuardado(ESCOPO_PAINEL_KEY,"ativos");
+ui.painelEscopo="ativos";
+try{ localStorage.removeItem(ESCOPO_PAINEL_KEY); }catch(e){}
 ui.relatorioEscopo=escopoGuardado(ESCOPO_REL_KEY,"todos");
 function eventoAtivo(e){ return !!e&&(e.status==="abertas"||e.status==="encerradas"); }
 function eventosAtivos(){ return state.events.filter(eventoAtivo); }
@@ -607,8 +607,10 @@ function escopoEfetivo(valor,padrao){
   return padrao;
 }
 function definirEscopoPainel(v,semRender){
-  ui.painelEscopo=(v==="ativos"||v==="todos"||eventById(v))?v:"ativos";
-  try{ localStorage.setItem(ESCOPO_PAINEL_KEY,ui.painelEscopo); }catch(e){}
+  /* Painel fixo em eventos ativos: qualquer escolha antiga ou
+     chamada residual e ignorada e a chave salva e limpa. */
+  ui.painelEscopo="ativos";
+  try{ localStorage.removeItem(ESCOPO_PAINEL_KEY); }catch(e){}
   if(!semRender) render();
 }
 function definirEscopoRelatorio(v,semRender){
@@ -617,11 +619,8 @@ function definirEscopoRelatorio(v,semRender){
   if(!semRender) render();
 }
 function escopoPainelAtual(){
-  var ef=escopoEfetivo(ui.painelEscopo,"ativos");
-  /* Evento escolhido sumiu: volta ao padrao e guarda. Com a lista
-     ainda vazia (sincronizacao nao chegou) nao apaga a escolha. */
-  if(ef!==ui.painelEscopo&&state.events.length) definirEscopoPainel(ef,true);
-  return ef;
+  if(ui.painelEscopo!=="ativos") definirEscopoPainel("ativos",true);
+  return "ativos";
 }
 function escopoRelatorioAtual(){
   var ef=escopoEfetivo(ui.relatorioEscopo,"todos");
@@ -665,13 +664,6 @@ function escopoSelectHtml(escopo,fn,aria){
     evs.map(function(e){
       return '<option value="'+esc(e.id)+'"'+(escopo===e.id?" selected":"")+'>'+esc(rotuloEventoEscopo(e))+'</option>';
     }).join("")+'</select>';
-}
-function escopoCardHtml(escopo,fn,aria){
-  return '<div class="card section"><div class="grid2" style="align-items:end">'+
-    '<div class="field" style="margin:0"><label>Mostrar:</label>'+escopoSelectHtml(escopo,fn,aria)+'</div>'+
-    '<div class="field" style="margin:0"><label>Escopo</label>'+
-    '<div class="small muted" style="min-height:46px;display:flex;align-items:center">'+esc(escopoDescricao(escopo))+'</div></div>'+
-    '</div></div>';
 }
 /* Clientes nomeados distintos dos ingressos validos do escopo:
    venda avulsa (sem cliente) nao conta; a mesma pessoa com varios
@@ -835,7 +827,11 @@ function fmtDT(iso){ if(!iso) return "—"; var d=new Date(iso); if(isNaN(d.getT
 function fmtTime(ts){ var d=new Date(ts); if(isNaN(d.getTime())) return "—"; return d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}); }
 function digits(s){ return String(s||"").replace(/\D/g,""); }
 function toast(msg,kind){ var t=document.createElement("div"); t.className="toast"+(kind==="err"?" err":"");
-  t.textContent=msg; $("toasts").appendChild(t); setTimeout(function(){ t.remove(); }, 4200); }
+  /* Erro fica 12s na tela: recusa de venda nao pode sumir antes de
+     ser lida (parecia falha silenciosa). Toque fecha antes. */
+  t.textContent=msg; t.onclick=function(){ t.remove(); };
+  $("toasts").appendChild(t);
+  setTimeout(function(){ t.remove(); }, kind==="err"?12000:4200); }
 function me(){ return state.users.find(function(u){ return u.id===state.sessionUserId && u.ativo; }) || null; }
 function tipoLabel(tipo){ return TYPE_LABEL[tipo]||esc(String(tipo||"—")); }
 function pagLabel(pag){ return PAY_LABEL[pag]||esc(String(pag||"—")); }
@@ -1191,9 +1187,8 @@ function commissionPainelHtml(){
   var temComissao=lista.some(function(t){return !t.cancelado&&(Number(t.comissaoValor)||0)>0;});
   if(state.config.comissaoAtiva!==true&&!temComissao) return "";
   if(!todas&&u.perfil==="administrador"&&!temComissao) return "";
-  /* Mesmo escopo do Painel (seletor "Mostrar:" no topo): padrao
-     Eventos ativos; arquivado so aparece escolhendo o evento ou
-     Todos. O historico completo continua no relatorio. */
+  /* Painel so eventos ativos; comissao de arquivado continua
+     consultavel/pagavel em Relatorios (seletor completo). */
   var escopo=escopoPainelAtual();
   var recorte=filtrarEscopo(lista,escopo), rotulo=escopoRotulo(escopo);
   var tot=commissionTotals(recorte), historico=commissionTotals(lista);
@@ -1204,8 +1199,8 @@ function commissionPainelHtml(){
     stat(tot.pendente,todas?"A pagar (pendente)":"A receber (pendente)")+
     stat(tot.paga,"Já pago")+stat(tot.gerada,"Comissão gerada")+'</div>'+
     '<p class="small muted" style="margin-top:10px">Mostrando <b>'+esc(rotulo)+'</b>: '+tot.qtd+' ingresso(s) vendido(s) · '+money(tot.vendido)+' em vendas'+(todas?" (todos os vendedores)":" (suas vendas)")+'.'+
-    (escopo!=="todos"&&historico.pendente!==tot.pendente
-      ? " No histórico de todos os eventos, o pendente é <b>"+money(historico.pendente)+"</b>."
+    (historico.pendente!==tot.pendente
+      ? " No histórico de todos os eventos (em Relatórios), o pendente é <b>"+money(historico.pendente)+"</b>."
       : "")+
     ' Ingresso cancelado estorna a comissão automaticamente.</p></div>';
 }
@@ -1448,7 +1443,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.21</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.22</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -1822,10 +1817,10 @@ function ticketLink(t){
 /* ============ Painel ============ */
 function viewPainel(){
   var u=me(), escopo=escopoPainelAtual();
-  /* Todos os numeros respeitam o escopo do seletor "Mostrar:".
-     Definicoes de contagem iguais as de antes (cancelado fora,
-     cortesia separada, casal contando as entradas gravadas) —
-     so filtra por eventoId. */
+  /* Painel SOMENTE eventos ativos (abertas/encerradas), sem
+     seletor. Definicoes de contagem iguais as de antes
+     (cancelado fora, cortesia separada, casal contando as
+     entradas gravadas) — so filtra por eventoId. */
   var mine=filtrarEscopo(visibleTickets(),escopo), valid=mine.filter(function(t){return !t.cancelado;});
   var pagos=valid.filter(function(t){return !isCortesia(t);});
   var cortesias=valid.filter(isCortesia);
@@ -1833,23 +1828,17 @@ function viewPainel(){
   var podeContador=can("verContador")||can("verTodasVendas");
   var entradas=podeContador?filtrarEscopo(state.tickets,escopo).reduce(function(s,t){return s+(t.cancelado?0:(Number(t.entradas)||0));},0):0;
   var eventosEscopo=eventosNoEscopo(escopo);
-  var semAtivo=escopo==="ativos"&&eventosEscopo.length===0&&state.events.length>0;
+  var semAtivo=eventosEscopo.length===0&&state.events.length>0;
   var byType={masculino:0,feminino:0,casal:0,cortesia:0};
   valid.forEach(function(t){ if(byType[t.tipo]!=null) byType[t.tipo]++; else if(isCortesia(t)) byType.cortesia++; });
   var maxType=Math.max(1,byType.masculino,byType.feminino,byType.casal,byType.cortesia);
-  var evSel=escopo!=="ativos"&&escopo!=="todos"?eventById(escopo):null;
-  var eventosLbl=escopo==="ativos"?"Eventos ativos"
-    :escopo==="todos"?"Eventos cadastrados (todos)"
-    :evSel&&evSel.status==="encerrado"?"Evento arquivado"
-    :evSel&&evSel.status==="cancelado"?"Evento cancelado"
-    :evSel&&evSel.status==="rascunho"?"Evento em rascunho":"Evento ativo";
-  var clientesNum=escopo==="todos"?state.clients.length:clientesDistintos(valid);
-  var clientesLbl=escopo==="todos"?"Clientes cadastrados (eventos futuros)"
-    :escopo==="ativos"?"Clientes dos eventos ativos":"Clientes do evento";
-  var html=escopoCardHtml(escopo,"definirEscopoPainel","Evento mostrado no painel");
+  var eventosLbl="Eventos ativos";
+  var clientesNum=clientesDistintos(valid);
+  var clientesLbl="Clientes dos eventos ativos";
+  var html="";
   if(semAtivo){
     html+='<div class="card section" role="status"><h3 style="margin-bottom:8px">Nenhum evento ativo</h3>'+
-      '<p class="muted">Nenhum evento ativo — cadastre/abra um evento ou escolha um arquivado no seletor. Nada foi apagado: os números e relatórios dos eventos encerrados continuam acessíveis pelo seletor acima e em Relatórios.</p>'+
+      '<p class="muted">Nenhum evento ativo — cadastre/abra um evento para o Painel voltar a somar. Nada foi apagado: os números e relatórios dos eventos encerrados (arquivados) continuam acessíveis em Relatórios, pelo seletor de evento.</p>'+
       (can("cadastrarEventos")?'<div class="row" style="margin-top:14px"><button class="btn primary" onclick="go(\'eventos\')">Cadastrar / abrir evento</button></div>':"")+'</div>';
   }
   html+='<div class="stats">'+
@@ -1872,7 +1861,7 @@ function viewPainel(){
       '<div class="bar"><i style="width:'+Math.round(byType[tp]/maxType*100)+'%"></i></div></div>';
     }).join("")+'</div>';
   var eventosLista=eventosEscopo.slice().sort(function(a,b){return (a.inicio||"")<(b.inicio||"")?-1:1;});
-  html+='<div class="card section"><h3>Eventos</h3>'+(eventosLista.length?eventosLista.map(function(e){
+  html+='<div class="card section"><h3>Eventos ativos</h3>'+(eventosLista.length?eventosLista.map(function(e){
     var verVendas=can("verTodasVendas");
     var vendidos=verVendas?state.tickets.filter(function(t){return t.eventoId===e.id&&!t.cancelado&&!isCortesia(t);}).length:0;
     var cortEmit=state.batches.filter(function(b){return b.eventoId===e.id;}).reduce(function(s2,b){return s2+emittedCount(b,"cortesia");},0);
@@ -1886,7 +1875,7 @@ function viewPainel(){
       (verVendas?'<div class="bar" style="margin:8px 0"><i style="width:'+(cap?Math.min(100,Math.round(vendidos/cap*100)):0)+'%"></i></div>'+
       '<div class="small muted">'+vendidos+' de '+cap+' ingressos vendidos · '+cortEmit+' de '+cortCap+' cortesia(s) emitida(s)'+(podeContador?' · '+entrou+' entrada(s) na portaria':"")+'</div>'
       :(podeContador?'<div class="small muted">'+entrou+' entrada(s) na portaria</div>':""))+'</div>';
-  }).join(""):'<p class="muted small">Nenhum evento neste escopo.</p>')+'</div></div>';
+  }).join(""):'<p class="muted small">Nenhum evento ativo. Eventos encerrados ficam arquivados em Relatórios.</p>')+'</div></div>';
   var recentes=mine.slice().sort(function(a,b){return b.criadoEm-a.criadoEm;}).slice(0,6);
   if(recentes.length){
     html+='<div class="card section"><h3>'+(can("verTodasVendas")?"Últimas vendas":"Minhas últimas vendas")+'</h3><div class="table-wrap"><table>'+
@@ -2083,7 +2072,7 @@ function alterarStatusEvento(id,novoStatus){
   if(!encerrar&&e.status!=="encerrado") return;
   var titulo=encerrar?"Encerrar evento":"Reabrir vendas";
   var corpo=encerrar
-    ? "Encerrar o evento “"+e.nome+"”? As vendas param na hora: o evento sai da tela Vender e nenhum ingresso novo é gerado. No Painel (Eventos ativos), ele sai dos números: o Painel passa ao próximo evento ativo — ou zera, se não houver outro ativo. Os relatórios e comissões deste evento ficam arquivados e continuam acessíveis pelo seletor de evento no Painel e em Relatórios. Os ingressos já vendidos continuam valendo na portaria. Nada é apagado. Se foi engano, dá para reabrir as vendas depois neste mesmo cartão."
+    ? "Encerrar o evento “"+e.nome+"”? As vendas param na hora: o evento sai da tela Vender e nenhum ingresso novo é gerado. No Painel (Eventos ativos), ele sai dos números: o Painel passa ao próximo evento ativo — ou zera, se não houver outro ativo. Os relatórios e comissões deste evento ficam arquivados e continuam acessíveis em Relatórios, pelo seletor de evento. O Painel mostra só eventos ativos. Os ingressos já vendidos continuam valendo na portaria. Nada é apagado. Se foi engano, dá para reabrir as vendas depois neste mesmo cartão."
     : "Reabrir as vendas do evento “"+e.nome+"”? O evento volta para a tela Vender, novos ingressos podem ser gerados e ele volta aos Eventos ativos do Painel. Ingressos já vendidos e o histórico não mudam.";
   confirmModal(titulo,corpo,titulo,function(){
     if(travaBusy("evento")) return;
@@ -2588,11 +2577,18 @@ function clienteIdVenda(cliente){
 function doSell(){
   if(travaBusy("venda","Aguarde: a venda anterior ainda está sendo gerada...")) return;
   if(fsMode()){
-    refreshPerfilConfigServidor().then(function(){
+    /* Venda nunca silenciosa: se o banco demorar, avisa que ainda
+       esta tentando (sem liberar novo toque, para nao duplicar). */
+    var avisoDemora=setTimeout(function(){
+      if(ui.busy.venda)
+        toast("Ainda gerando a venda no banco... aguarde, não toque em Gerar de novo.","err");
+    },10000);
+    refreshPerfilConfigServidor(true).then(function(){
       try{ doSellInterno(); }
-      catch(e){ liberaBusy("venda"); toast("Venda não concluída: "+fsErr(e),"err"); }
+      catch(e){ clearTimeout(avisoDemora); liberaBusy("venda"); toast("Venda não concluída: "+fsErr(e),"err"); }
     })
     .catch(function(e){
+      clearTimeout(avisoDemora);
       liberaBusy("venda");
       toast("Venda não concluída: "+fsErr(e),"err");
     });
@@ -4155,11 +4151,11 @@ function saveConfig(){
     if(logo) c.logo=logo;
     c.whatsappOficial=waOficial?fmtWhats(waOficial):"";
     c.email=cortarCampo(emailCfg,160,"E-mail da bilheteria",cortes);
-    c.instagram=campo("cfg-insta",120,"Instagram").trim();
-    c.site=cortarCampo(siteNovo,500,"Site",cortes);
-    c.urlPublica=cortarCampo(urlPublicaNova,500,"URL pública",cortes);
+    c.instagram=campo("cfg-insta",80,"Instagram").trim();
+    c.site=cortarCampo(siteNovo,300,"Site",cortes);
+    c.urlPublica=cortarCampo(urlPublicaNova,300,"URL pública",cortes);
     if($("cfg-pix-chave")) c.chavePix=chavePix;
-    if($("cfg-pix-nome")) c.nomeRecebedorPix=campo("cfg-pix-nome",120,"Nome do recebedor Pix").trim()||"Bilheteria VIP";
+    if($("cfg-pix-nome")) c.nomeRecebedorPix=campo("cfg-pix-nome",80,"Nome do recebedor Pix").trim()||"Bilheteria VIP";
     if($("cfg-pix-cidade")) c.cidadePix=campo("cfg-pix-cidade",60,"Cidade do recebedor Pix").trim()||"Brasil";
     c.msgWhatsapp=campo("cfg-msg-wa",2000,"Texto do WhatsApp");
     c.msgEmailAssunto=campo("cfg-msg-assunto",200,"Assunto do e-mail");
@@ -4167,8 +4163,8 @@ function saveConfig(){
     if($("cfg-msg-divulg")) c.msgDivulgacao=campo("cfg-msg-divulg",2000,"Mensagem de divulgação");
     c.emailProvedor=$("cfg-email-prov").value==="emailjs"?"emailjs":"mailto";
     c.emailRemetente=cortarCampo(emailRem,160,"E-mail remetente",cortes);
-    c.emailServicoId=campo("cfg-email-svc",200,"EmailJS Service ID").trim();
-    c.emailTemplateId=campo("cfg-email-tpl",200,"EmailJS Template ID").trim();
+    c.emailServicoId=campo("cfg-email-svc",120,"EmailJS Service ID").trim();
+    c.emailTemplateId=campo("cfg-email-tpl",120,"EmailJS Template ID").trim();
     c.emailChavePublica=campo("cfg-email-key",200,"EmailJS Public Key").trim();
     c.emailObrigatorio=$("cfg-email-obrig").checked; c.cpfObrigatorio=$("cfg-cpf-obrig").checked;
     c.cortesiaSomenteAdmin=true; c.casalEntradasSeparadas=$("cfg-casal-sep").checked;
@@ -4186,7 +4182,7 @@ function saveConfig(){
        Claro/Escuro/Automático é só deste navegador. */
     c.tema=c.tema==="escuro"?"escuro":"claro";
     c.corPrincipal=/^#[0-9A-Fa-f]{6}$/.test(c.corPrincipal||"")?c.corPrincipal:"#f26a0a";
-    if($("cfg-appcheck")) c.appCheckSiteKey=campo("cfg-appcheck",500,"Chave do App Check").trim();
+    if($("cfg-appcheck")) c.appCheckSiteKey=campo("cfg-appcheck",200,"Chave do App Check").trim();
     if(novoFirebase) c.firebaseConfig=novoFirebase;
     c.firebaseAtivo=$("cfg-firebase-ativo").checked;
     audit("Alterou configurações","");
@@ -4255,9 +4251,12 @@ function fsMode(){
    nada é bloqueado. */
 /* Antes de vender/check-in/cancelar, reler perfil e configuracao do
    SERVIDOR: nome, permissoes, comissao e chave Pix frescos, nunca da
-   copia velha da tela. Perfil inativo/ausente bloqueia. Config que
-   nao confirma nao derruba a operacao, mas o Pix nao e gerado. */
-function refreshPerfilConfigServidor(){
+   copia velha da tela. Perfil inativo/ausente bloqueia. Na VENDA
+   (exigirConfig), config que nao confirma no servidor PARA a venda
+   com aviso: vender com a comissao da copia local divergindo do
+   banco fazia as regras recusarem a venda comissionada sem dizer o
+   motivo. Check-in/cancelar nao dependem da config e seguem. */
+function refreshPerfilConfigServidor(exigirConfig){
   if(!fsMode()) return Promise.resolve(true);
   var uidAtual=fbAuthUser.uid;
   return fbDb.collection("usuarios").doc(uidAtual).get({source:"server"})
@@ -4295,12 +4294,25 @@ function refreshPerfilConfigServidor(){
           ui.configServidorConfirmada=true;
           if(typeof configDoc==="function")
             lastSynced.configuracoes={geral:JSON.stringify(configDoc())};
-        }else ui.configServidorConfirmada=false;
+        }else{
+          ui.configServidorConfirmada=false;
+          if(exigirConfig){
+            var e3=new Error("SEM_CONFIG");
+            e3.mensagemUsuario="as configurações (comissão) não foram encontradas no banco, então a venda NÃO foi gerada. Confira a conexão e toque em Gerar de novo; se continuar, salve as Configurações de novo como administrador.";
+            throw e3;
+          }
+        }
         save(false);
         return true;
-      }).catch(function(){
+      }).catch(function(e){
         ui.configServidorConfirmada=false;
         save(false);
+        if(exigirConfig){
+          if(e&&e.mensagemUsuario) throw e;
+          var e4=new Error("CONFIG_NAO_CONFIRMADA");
+          e4.mensagemUsuario="não consegui confirmar as configurações/comissão no banco agora, então a venda NÃO foi gerada (nada foi vendido). Confira a internet e toque em Gerar de novo.";
+          throw e4;
+        }
         return true;
       });
   });
@@ -4540,20 +4552,65 @@ var CONFIG_SYNC_KEYS=["nome","logo","whatsappOficial","email","instagram","site"
   "cortesiaSomenteAdmin","casalEntradasSeparadas","portariaSom","portariaVibrar",
   "buscaManual","comissaoAtiva","comissaoTipo","comissaoValorPadrao","comissaoCortesia",
   "comissaoAdmin","tema","corPrincipal","designLimpo","designProtech","firebaseAtivo"];
+function imagemConfigValida(v){
+  return typeof v==="string"&&v.length<=1000000
+    &&(v===""||/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)
+      ||/^https?:\/\/[^ ]+$/.test(v));
+}
 function configDoc(){
   /* Lista fechada: configuracao do projeto e impressao de cupom sao
-     deste aparelho e nao sincronizam. */
-  var c={}, d=defaultConfig();
+     deste aparelho e nao sincronizam. Documento SEMPRE limpo no
+     esquema das regras (configOk), igual ao configDocDe do app:
+     campo legado fora do limite (logo svg/grande, instagram/site
+     longos, texto onde vai booleano) recusava a sincronizacao
+     INTEIRA da configuracao — o interruptor de comissao ligado na
+     tela nunca chegava ao banco e a venda comissionada era recusada
+     pelas regras, que conferem a comissao contra o banco. */
+  var c={}, d=defaultConfig(), cfg=state.config||{};
   CONFIG_SYNC_KEYS.forEach(function(k){
-    c[k]=state.config[k]!==undefined?state.config[k]:d[k]; });
+    c[k]=cfg[k]!==undefined?cfg[k]:d[k]; });
+  function txt(k,max){ return String(c[k]==null?"":c[k]).slice(0,max); }
+  c.nome=txt("nome",120).trim()||"Bilheteria VIP";
+  if(!imagemConfigValida(c.logo)) c.logo="";
+  c.whatsappOficial=txt("whatsappOficial",40).trim();
+  c.email=txt("email",160).trim();
+  c.instagram=txt("instagram",80).trim();
+  ["site","urlPublica"].forEach(function(k){
+    var u=txt(k,300).trim();
+    c[k]=(!u||/^https?:\/\/[^ ]+$/.test(u))?u:"";
+  });
+  var chave=txt("chavePix",140).trim();
+  c.chavePix=/^[^ ]*$/.test(chave)?chave:"";
+  c.nomeRecebedorPix=txt("nomeRecebedorPix",80).trim();
+  c.cidadePix=txt("cidadePix",80).trim();
+  c.msgWhatsapp=txt("msgWhatsapp",2000);
+  c.msgEmailAssunto=txt("msgEmailAssunto",300);
+  c.msgDivulgacao=txt("msgDivulgacao",2000);
+  c.msgEmail=txt("msgEmail",4000);
+  c.emailProvedor=c.emailProvedor==="emailjs"?"emailjs":"mailto";
+  var remetente=txt("emailRemetente",160).trim();
+  c.emailRemetente=(!remetente||/^[^@ ]+@[^@ ]+[.][^@ ]+$/.test(remetente))
+    ?remetente:"";
+  c.emailServicoId=txt("emailServicoId",120).trim();
+  c.emailTemplateId=txt("emailTemplateId",120).trim();
+  c.emailChavePublica=txt("emailChavePublica",200).trim();
+  c.appCheckSiteKey=txt("appCheckSiteKey",200).trim();
+  ["emailObrigatorio","cpfObrigatorio","casalEntradasSeparadas",
+   "portariaSom","portariaVibrar","buscaManual","designLimpo",
+   "designProtech","firebaseAtivo"].forEach(function(k){
+    c[k]=booleanoFlexivel(c[k],!!d[k]);
+  });
   c.cortesiaSomenteAdmin=true; c.comissaoCortesia=false;
   /* Comissao so grava booleano/numero de verdade (configOk). */
-  c.comissaoAtiva=state.config.comissaoAtiva===true;
-  c.comissaoAdmin=state.config.comissaoAdmin===true;
-  c.comissaoTipo=state.config.comissaoTipo==="fixo"?"fixo":"percentual";
-  c.comissaoValorPadrao=c.comissaoTipo==="fixo"
-    ? Math.min(10000,Math.max(0,numeroEstrito(state.config.comissaoValorPadrao)))
-    : Math.min(100,Math.max(0,numeroEstrito(state.config.comissaoValorPadrao)));
+  c.comissaoAtiva=cfg.comissaoAtiva===true;
+  c.comissaoAdmin=cfg.comissaoAdmin===true;
+  c.comissaoTipo=cfg.comissaoTipo==="fixo"?"fixo":"percentual";
+  c.comissaoValorPadrao=round2(c.comissaoTipo==="fixo"
+    ? Math.min(10000,Math.max(0,numeroEstrito(cfg.comissaoValorPadrao)))
+    : Math.min(100,Math.max(0,numeroEstrito(cfg.comissaoValorPadrao))));
+  c.tema=c.tema==="escuro"?"escuro":"claro";
+  c.corPrincipal=/^#[0-9A-Fa-f]{6}$/.test(c.corPrincipal||"")
+    ?c.corPrincipal:"#f26a0a";
   return c;
 }
 function eventoDoc(e){
@@ -5540,7 +5597,83 @@ function syncNow(){
   });
 }
 /* ---- Venda com transação (baixa do lote sem vender além do estoque) ---- */
+/* Antes da transacao, reler evento e lote do SERVIDOR e regularizar
+   lote legado (igual ao app): preco/qtd/vendidos como texto, campo
+   extra ou faltante passavam nas conferencias flexiveis da tela, mas
+   as regras conferem tipos exatos e recusavam a venda inteira sem
+   dizer o campo. Administrador regrava o lote limpo antes; vendedor
+   recebe aviso claro para chamar o administrador. */
+function prepararVendaServidor(ev,batch){
+  var evRef=fbDb.collection("eventos").doc(ev.id);
+  var loteRef=fbDb.collection("lotes").doc(batch.id);
+  return Promise.all([
+    evRef.get({source:"server"}), loteRef.get({source:"server"})
+  ]).then(function(snaps){
+    if(!snaps[0].exists)
+      throw new Error("Este evento não existe mais no banco. Atualize a tela e escolha o evento de novo.");
+    if(snaps[0].data().status!=="abertas")
+      throw new Error("As vendas deste evento não estão abertas no banco. Atualize a tela e confira o evento.");
+    if(!snaps[1].exists)
+      throw new Error("Este lote não existe mais no banco. Atualize a tela e escolha o lote de novo.");
+    var raw=snaps[1].data(); raw.id=batch.id;
+    if(raw.eventoId!==ev.id)
+      throw new Error("Este lote não pertence ao evento escolhido no banco. Atualize a tela e escolha o lote de novo.");
+    if(!loteSujo(raw)){
+      if(raw.ativo!==true)
+        throw new Error("Este lote não está ativo no banco. Atualize a tela e escolha outro lote.");
+      return raw;
+    }
+    if(!isAdmin())
+      throw new Error("Este lote está com cadastro antigo no banco e precisa ser regularizado pelo administrador: peça para ele abrir o aplicativo ou o site como administrador e tocar em Atualizar. Depois tente a venda de novo.");
+    if(typeof raw.eventoId!=="string"
+        ||!/^[A-Za-z0-9_-]{1,80}$/.test(raw.eventoId))
+      throw new Error("Este lote está com o evento inválido no banco e não dá para regularizar sozinho. Confira o lote em Eventos.");
+    /* Contador faltante sai dos ingressos carregados: sem a lista
+       do servidor, regularizar poderia rebaixar o contador. */
+    if(ALL_TYPES.some(function(tp){ return raw["vendidos_"+tp]==null; })
+        &&!ingressosServidorOk)
+      throw new Error("Este lote antigo está sem contador no banco e os ingressos ainda não carregaram. Aguarde o LED verde, atualize a tela e tente a venda de novo.");
+    return fbDb.runTransaction(function(tx){
+      return tx.get(loteRef).then(function(snap){
+        if(!snap.exists) throw new Error("Este lote não existe mais no banco. Atualize a tela e escolha o lote de novo.");
+        var atual=snap.data(); atual.id=batch.id;
+        if(loteSujo(atual)) tx.set(loteRef,loteDoc(atual,true));
+        return atual;
+      });
+    }).then(function(){
+      return loteRef.get({source:"server"});
+    }).then(function(snap){
+      var limpo=snap.exists?snap.data():null;
+      if(limpo) limpo.id=batch.id;
+      if(!limpo||loteSujo(limpo))
+        throw new Error("Não consegui regularizar este lote antigo no banco, então a venda NÃO foi gerada. Recarregue a página como administrador e tente de novo.");
+      if(limpo.ativo!==true)
+        throw new Error("Este lote não está ativo no banco. Atualize a tela e escolha outro lote.");
+      /* Tela passa a enxergar o lote limpo do servidor. */
+      var local=batchById(batch.id);
+      if(local) ALL_TYPES.forEach(function(tp){
+        local["preco_"+tp]=limpo["preco_"+tp];
+        local["qtd_"+tp]=limpo["qtd_"+tp];
+        local["vendidos_"+tp]=limpo["vendidos_"+tp];
+      });
+      return limpo;
+    });
+  });
+}
 function doSellFirestore(ev,batch,d){
+  prepararVendaServidor(ev,batch).then(function(loteServidor){
+    var precoServidor=ui.sellType==="cortesia"?0
+      :round2(numeroFlexivel(loteServidor["preco_"+ui.sellType]));
+    var precoVenda=d.qtd?round2(d.valorTotal/d.qtd):0;
+    if(precoServidor!==precoVenda)
+      throw new Error("O preço deste lote no banco é "+money(precoServidor)+", diferente do valor da tela. Confira o valor com o comprador e gere a venda de novo.");
+    doSellFirestoreInterno(ev,batch,d);
+  }).catch(function(e){
+    liberaBusy("venda");
+    toast("Venda não concluída: "+((e&&e.mensagemUsuario)||(e&&e.message)||fsErr(e)),"err");
+  });
+}
+function doSellFirestoreInterno(ev,batch,d){
   function falha(m){ liberaBusy("venda"); toast(m,"err"); }
   if(!can("vender")) return falha("Você não tem a permissão Vender / gerar ingresso.");
   if((ui.sellType==="cortesia"||d.pag==="cortesia")&&!isAdmin())
