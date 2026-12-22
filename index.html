@@ -267,7 +267,7 @@ tr:last-child td{border-bottom:0}
 .event-card .body{padding:18px}
 .bar{height:8px;border-radius:99px;background:var(--bg2);overflow:hidden}
 .bar i{display:block;height:100%;background:var(--accent);border-radius:99px}
-/* 2.33: caixas de tipo iguais as do app 2.40 — icone SVG do genero/tipo
+/* 2.34: caixas de tipo iguais as do app 2.41 — icone SVG de pessoa/tipo
    no topo, nome em uma linha so (fonte reduzida, sem quebrar nem
    reticencias), preco e restantes centrados. As 4 caixas tem a mesma
    largura e altura em qualquer tela, inclusive celular estreito. */
@@ -363,7 +363,7 @@ tr:last-child td{border-bottom:0}
 .tema-opcoes{display:flex;gap:8px}.tema-opcoes .btn{flex:1;min-height:48px}
 code{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:.85em}
 details summary{min-height:36px}
-/* ============ Impressão de cupom térmico (2.33) ============
+/* ============ Impressão de cupom térmico (2.34) ============
    Papel 80mm (util ~72mm) ou 58mm (~48mm), preto no branco.
    QR 30% maior que o da 2.16: 39mm no 80mm e ~35mm no 58mm, com o
    codigo de 6 digitos grande AO LADO do QR (dados acima dele no
@@ -471,13 +471,13 @@ var TYPE_LABEL = {masculino:"Masculino", feminino:"Feminino", casal:"Casal", cor
    administrador (regra fixa do sistema, sem chave para desligar). */
 var PAID_TYPES = ["masculino","feminino","casal"];
 var ALL_TYPES = ["masculino","feminino","casal","cortesia"];
-/* 2.33: icone SVG inline de cada tipo (paths, currentColor, sem emoji),
-   mesmos paths dos vetores do app 2.40: masculino, feminino, casal com
-   os dois simbolos lado a lado e cortesia ingresso com estrela. */
+/* 2.34: icone SVG inline de cada tipo (paths, currentColor, sem emoji),
+   mesmos paths dos vetores do app 2.41: homem, mulher de vestido, casal
+   com os dois lado a lado e cortesia ingresso com estrela. */
 var TYPE_ICONS = {
-  masculino:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 8.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 1 0 0-11"/><path d="M13.9 10.1 20 4M15 4h5v5"/></svg>',
-  feminino:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 1 0 0-11"/><path d="M12 14.5V21M8.5 17.8h7"/></svg>',
-  casal:'<svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 1 0 0-9.6"/><path d="M11.4 11.6 16 7M12.5 7H16v3.5"/><path d="M24 4.7a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 1 0 0-9.6"/><path d="M24 14.3V21M20.8 17.8h6.4"/></svg>',
+  masculino:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="3.6" r="3" fill="currentColor" stroke="none"/><path d="M5.6 11.6 12 9.4l6.4 2.2M12 6.8V14m0 0-3.4 7.6M12 14l3.4 7.6"/></svg>',
+  feminino:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="3.6" r="3" fill="currentColor" stroke="none"/><path d="M5.6 11.6 10.8 9.3M18.4 11.6 13.2 9.3M12 6.8 8 16.2h8zM10.2 16.2l-1 5.4M13.8 16.2l1 5.4"/></svg>',
+  casal:'<svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="4.2" r="2.7" fill="currentColor" stroke="none"/><circle cx="24" cy="4.2" r="2.7" fill="currentColor" stroke="none"/><path d="M3.4 11.4 8 9.3l4.6 2.1M8 7.1v6.5m0 0-2.8 7.8M8 13.6l2.8 7.8M19.4 11.4l3.4-2.1M28.6 11.4l-3.4-2.1M24 7.1l-3.8 8.7h7.6zM22.2 15.8l-.9 5.6M25.8 15.8l.9 5.6"/></svg>',
   cortesia:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/><path d="M12 8.4l1.1 2.25 2.48.36-1.8 1.75.43 2.47L12 14.05l-2.21 1.18.43-2.47-1.8-1.75 2.48-.36z"/></svg>'
 };
 function isAdmin(){ var u=me(); return !!(u&&u.perfil==="administrador"); }
@@ -1540,7 +1540,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.33</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.34</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -2491,7 +2491,7 @@ function viewVender(){
       tiposVenda.map(function(tp){
         var r=remaining(batch,tp), tot=Number(batch["qtd_"+tp])||0;
         var preco = tp==="cortesia" ? "Grátis" : money(batch["preco_"+tp]);
-        /* 2.33: caixa igual a do app (icone, nome, preco, restantes).
+        /* 2.34: caixa igual a do app (icone, nome, preco, restantes).
            O detalhe que nao cabe na caixa (casal 2 pessoas, cortesia
            so administrador/emitidas/sem cortesia no lote) vai no
            rotulo acessivel e na dica ao passar o mouse. */
@@ -4872,7 +4872,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.33",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.34",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
