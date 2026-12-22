@@ -1544,7 +1544,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.40</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.41</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -1663,7 +1663,9 @@ function capturarFormularioAtual(){
   var v=$("view"); if(!v||!me()) return;
   if(ui.view==="vender"&&!ui.sellDraftLimpar&&typeof captureSellDraft==="function") captureSellDraft();
   if(ui.view==="portaria"){
-    ui.portDraft={busca:$("port-busca")?$("port-busca").value:"",
+    ui.portDraft={codigo:$("port-codigo")?$("port-codigo").value:"",
+      resultadosCodigo:$("port-results-codigo")?$("port-results-codigo").innerHTML:"",
+      busca:$("port-busca")?$("port-busca").value:"",
       resultados:$("port-results")?$("port-results").innerHTML:""};
   }
   var dados={};
@@ -1682,8 +1684,12 @@ function restaurarFormulario(){
     if(el.type==="checkbox"||el.type==="radio") el.checked=dados[id].c;
     else if(el.value!==dados[id].v) el.value=dados[id].v;
   });
-  if(ui.view==="portaria"&&ui.portDraft&&$("port-results")&&ui.portDraft.resultados)
-    $("port-results").innerHTML=ui.portDraft.resultados;
+  if(ui.view==="portaria"&&ui.portDraft){
+    if($("port-results")&&ui.portDraft.resultados)
+      $("port-results").innerHTML=ui.portDraft.resultados;
+    if($("port-results-codigo")&&ui.portDraft.resultadosCodigo)
+      $("port-results-codigo").innerHTML=ui.portDraft.resultadosCodigo;
+  }
   if(ui.view==="vender"&&typeof updateSellTotal==="function"&&$("sell-qtd")) updateSellTotal();
 }
 function go(view){
@@ -3880,16 +3886,22 @@ function viewPortaria(){
     '<select onchange="ui.portariaEventId=this.value;ui.checkResult=null;ui.pendingCasal=null;render()">'+
     (evs.length?evs.map(function(e){return '<option value="'+esc(e.id)+'"'+(e.id===ui.portariaEventId?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join(""):'<option value="">Nenhum evento cadastrado</option>')+
     '</select></div>';
-  /* Campo unico de busca (2.40, pedido de Jackson): Evento ->
-     UM campo + UM botao Buscar (codigo, CPF, WhatsApp, e-mail ou
-     nome; a deteccao e classificarBuscaPortaria) -> resultados
-     -> QR Code. */
+  /* Check-in (2.41, correcao de Jackson): Evento -> campo
+     dedicado do codigo numerico (teclado numerico) + botao
+     proprio -> busca geral (CPF/WhatsApp/e-mail/nome) ->
+     resultados de cada bloco logo abaixo dele -> QR Code. */
   var buscaCompleta=state.config.buscaManual && can("buscarIngresso");
   if(buscaCompleta || can("checkin")){
+    html+='<div class="field" style="margin-top:14px"><label>Código de 6 dígitos</label>'+
+      '<input id="port-codigo" autocomplete="off" inputmode="numeric" pattern="[0-9]*" maxlength="6" value="'+esc((ui.portDraft&&ui.portDraft.codigo)||"")+'" placeholder="Digite o código de 6 dígitos" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,6)" onkeydown="if(event.key===\'Enter\')portBuscarCodigo()">'+
+      '<button class="btn primary" style="width:100%;margin-top:10px" onclick="portBuscarCodigo()">Buscar pelo código</button></div>'+
+      (buscaCompleta?'<div id="port-results-codigo">'+((ui.portDraft&&ui.portDraft.resultadosCodigo)||"")+'</div>':"");
+  }
+  if(buscaCompleta){
     html+='<div class="field" style="margin-top:14px"><label>Buscar ingresso</label>'+
-      '<input id="port-busca" autocomplete="off" value="'+esc((ui.portDraft&&ui.portDraft.busca)||"")+'" placeholder="'+(buscaCompleta?"Código, CPF, WhatsApp, e-mail ou nome":"Código de 6 dígitos ou código BV")+'" onkeydown="if(event.key===\'Enter\')portBuscarUnico()">'+
+      '<input id="port-busca" autocomplete="off" value="'+esc((ui.portDraft&&ui.portDraft.busca)||"")+'" placeholder="CPF, WhatsApp, e-mail ou nome" onkeydown="if(event.key===\'Enter\')portBuscarUnico()">'+
       '<button class="btn primary" style="width:100%;margin-top:10px" onclick="portBuscarUnico()">Buscar</button></div>'+
-      (buscaCompleta?'<div id="port-results">'+((ui.portDraft&&ui.portDraft.resultados)||"")+'</div>':"");
+      '<div id="port-results">'+((ui.portDraft&&ui.portDraft.resultados)||"")+'</div>';
   }
   if(can("checkin")){
     html+='<div style="text-align:center;margin-top:14px"><label style="display:block;text-align:left;font-weight:600;margin-bottom:6px">QR Code</label><div id="reader"></div>'+
@@ -4022,7 +4034,7 @@ function portResultsHtml(list){
   return '<div class="table-wrap"><table><tr><th>Comprador</th><th>Tipo / Lote</th><th>Situação</th><th></th></tr>'+
     list.map(portTicketRow).join("")+'</table></div>';
 }
-/* Campo unico da portaria (2.40): detecta o formato digitado.
+/* Busca geral da portaria (2.41): detecta o formato digitado.
    Mesma deteccao do app (BuscaPortaria.java). */
 function classificarBuscaPortaria(consulta){
   var q=String(consulta||"").trim();
@@ -4055,20 +4067,33 @@ function normalizarCodigoBusca(consulta){
 }
 function avisoBuscaPortaria(tipo){
   return tipo==="vazio"
-    ? "Digite o código, CPF, WhatsApp, e-mail ou nome do comprador."
-    : "Não reconheci o que foi digitado. Use o código de 6 dígitos, o código BV, o CPF (completo ou os últimos 4 números), o WhatsApp com DDD, o e-mail ou o nome do comprador.";
+    ? "Digite o CPF, WhatsApp, e-mail ou nome do comprador. Para o código de 6 dígitos, use o campo de cima."
+    : "Não reconheci o que foi digitado. Use o CPF (completo ou os últimos 4 números), o WhatsApp com DDD, o e-mail ou o nome do comprador. Para o código de 6 dígitos, use o campo de cima.";
+}
+function portBuscarCodigo(){
+  var campo=$("port-codigo"); if(!campo) return;
+  var q=campo.value.replace(/[^0-9]/g,"");
+  if(q.length!==6)
+    return toast("Digite o código de 6 dígitos do ingresso.","err");
+  if(!(state.config.buscaManual&&can("buscarIngresso"))){
+    /* Sem busca manual: so confere o codigo numerico, sem
+       liberar busca por dado pessoal. */
+    if(!can("checkin")) return toast("Você não tem permissão de portaria (check-in/busca).","err");
+    return processCheckin(q);
+  }
+  var el=$("port-results-codigo"); if(!el) return;
+  var list=state.tickets.filter(function(t){return t.codigo6===q;});
+  el.innerHTML=list.length ? portResultsHtml(list)
+    : '<p class="muted small">Nenhum ingresso encontrado para o código “'+esc(q)+'”. Confira os 6 dígitos ou peça o QR Code.</p>';
 }
 function portBuscarUnico(){
   var campo=$("port-busca"); if(!campo) return;
   var q=campo.value.trim(), tipo=classificarBuscaPortaria(q);
   if(tipo==="vazio"||tipo==="invalido") return toast(avisoBuscaPortaria(tipo),"err");
-  if(!(state.config.buscaManual&&can("buscarIngresso"))){
-    /* Sem busca manual: o campo unico so confere codigo/BV,
-       sem liberar busca por dado pessoal. */
-    if(!can("checkin")) return toast("Você não tem permissão de portaria (check-in/busca).","err");
-    if(tipo==="codigo6"||tipo==="bv") return processCheckin(q);
-    return toast("Seu perfil só confere pelo código do ingresso. Peça ao administrador para ativar a busca manual no seu usuário.","err");
-  }
+  if(!(state.config.buscaManual&&can("buscarIngresso")))
+    return toast("Seu perfil só confere pelo código do ingresso, no campo de cima. Peça ao administrador para ativar a busca manual no seu usuário.","err");
+  /* Codigo6/BV digitados aqui continuam aceitos, para nao
+     travar a portaria. */
   var el=$("port-results"); if(!el) return;
   var qNorm=semAcento(q), qd=normWhats(q), bv=normalizarCodigoBusca(q);
   var list=state.tickets.filter(function(t){
@@ -4965,7 +4990,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.40",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.41",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
