@@ -1544,7 +1544,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.38</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.39</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -3883,8 +3883,38 @@ function viewPortaria(){
     '<select onchange="ui.portariaEventId=this.value;ui.checkResult=null;ui.pendingCasal=null;render()">'+
     (evs.length?evs.map(function(e){return '<option value="'+esc(e.id)+'"'+(e.id===ui.portariaEventId?" selected":"")+'>'+esc(e.nome)+" — "+fmtDT(e.inicio)+"</option>";}).join(""):'<option value="">Nenhum evento cadastrado</option>')+
     '</select></div>';
+  /* Ordem pedida por Jackson (2.39): Evento -> busca por codigo
+     de 6 digitos -> busca WhatsApp/CPF/nome -> QR Code. So
+     layout: buscas, permissoes e check-in iguais. */
+  if(state.config.buscaManual && can("buscarIngresso")){
+    html+='<div class="field" style="margin-top:14px"><label>Código de 6 dígitos do ingresso</label>'+
+      '<div class="row" style="flex-wrap:nowrap"><input id="manual-code6" inputmode="numeric" autocomplete="off" maxlength="6" value="'+esc((ui.portDraft&&ui.portDraft.code6)||"")+'" placeholder="Ex.: 483920" style="font-size:1.35rem;letter-spacing:.2em;text-align:center" onkeydown="if(event.key===\'Enter\')manualCheckin6()">'+
+      '<button class="btn primary" onclick="manualCheckin6()">Validar</button></div>'+
+      '<div class="small muted">É o número grande do ingresso, para quando o QR Code falhar.</div></div>'+
+      '<div class="field"><label>Ou digitar código BV do ingresso</label>'+
+      '<div class="row" style="flex-wrap:nowrap"><input id="manual-code" value="'+esc((ui.portDraft&&ui.portDraft.code)||"")+'" placeholder="Ex.: BV-ABCD2345" style="text-transform:uppercase" onkeydown="if(event.key===\'Enter\')manualCheckin()">'+
+      '<button class="btn primary" onclick="manualCheckin()">Validar</button></div></div>'+
+      '<div class="grid2" style="margin-top:6px">'+
+      '<div class="field"><label>Buscar por WhatsApp ou nome</label><input id="port-search" value="'+esc((ui.portDraft&&ui.portDraft.busca)||"")+'" placeholder="Digite o WhatsApp ou nome do comprador" oninput="portSearch(this.value)"></div>'+
+      '<div class="field"><label>Buscar pelo CPF do comprador</label>'+
+      '<input id="port-cpf" inputmode="numeric" autocomplete="off" value="'+esc((ui.portDraft&&ui.portDraft.cpf)||"")+'" placeholder="000.000.000-00" oninput="maskCpfInput(this);portSearchCpf(this.value)">'+
+      '<div class="small muted">Digite o CPF completo ou só os últimos 4 números. É para quem chegou sem o QR Code.</div></div></div>'+
+      '<div id="port-results">'+((ui.portDraft&&ui.portDraft.resultados)||"")+'</div>';
+  } else if(can("checkin")){
+    html+='<div class="field" style="margin-top:14px"><label>Código de 6 dígitos do ingresso</label>'+
+      '<div class="row" style="flex-wrap:nowrap"><input id="manual-code6" inputmode="numeric" autocomplete="off" maxlength="6" value="'+esc((ui.portDraft&&ui.portDraft.code6)||"")+'" placeholder="Ex.: 483920" style="font-size:1.35rem;letter-spacing:.2em;text-align:center" onkeydown="if(event.key===\'Enter\')manualCheckin6()">'+
+      '<button class="btn primary" onclick="manualCheckin6()">Validar</button></div></div>'+
+      '<div class="field"><label>Ou digitar código BV do ingresso</label>'+
+      '<div class="row" style="flex-wrap:nowrap"><input id="manual-code" value="'+esc((ui.portDraft&&ui.portDraft.code)||"")+'" placeholder="Ex.: BV-ABCD2345" style="text-transform:uppercase" onkeydown="if(event.key===\'Enter\')manualCheckin()">'+
+      '<button class="btn primary" onclick="manualCheckin()">Validar</button></div></div>';
+  }
+  if(can("checkin")){
+    html+='<div style="text-align:center;margin-top:14px"><label style="display:block;text-align:left;font-weight:600;margin-bottom:6px">QR Code</label><div id="reader"></div>'+
+      '<button class="btn primary" id="scan-btn" style="padding:14px 26px;margin-top:14px;width:100%" onclick="toggleScanner()">Ler QR Code com a câmera</button>'+
+      '<p class="small muted">Aponte a câmera para o QR Code do ingresso virtual do comprador.</p></div>';
+  }
   if(ev && can("verContador")){
-    html+='<div class="stats" style="margin:6px 0 4px">'+ALL_TYPES.map(function(tp){
+    html+='<div class="stats" style="margin:14px 0 4px">'+ALL_TYPES.map(function(tp){
       var vend=state.tickets.filter(function(t){return t.eventoId===ev.id&&!t.cancelado&&(tp==="cortesia"?isCortesia(t):(t.tipo===tp&&!isCortesia(t)));});
       var ent=vend.reduce(function(s,t){return s+t.entradas;},0);
       var pessoas=vend.length*(tp==="casal"?2:1);
@@ -3899,26 +3929,6 @@ function viewPortaria(){
       : '<b>Portaria web:</b> <span class="muted">o check-in só confirma com internet/banco — esta página <b>não tem fila offline</b>. Se a conexão cair na festa, <b>use o aplicativo da Bilheteria VIP no celular</b>.</span>')+
     '</div></div>';
   html+='<div id="check-area">'+checkResultHtml()+'</div>';
-  if(can("checkin")){
-    html+='<div style="text-align:center;margin-top:10px"><div id="reader"></div>'+
-      '<button class="btn primary" id="scan-btn" style="padding:14px 26px;margin-top:14px" onclick="toggleScanner()">Ler QR Code com a câmera</button>'+
-      '<p class="small muted">Aponte a câmera para o QR Code do ingresso virtual do comprador.</p></div>';
-  }
-  if(state.config.buscaManual && can("buscarIngresso")){
-    html+='<div class="grid2" style="margin-top:18px">'+
-      '<div class="field"><label>Buscar pelo CPF do comprador</label>'+
-      '<input id="port-cpf" inputmode="numeric" autocomplete="off" value="'+esc((ui.portDraft&&ui.portDraft.cpf)||"")+'" placeholder="000.000.000-00" oninput="maskCpfInput(this);portSearchCpf(this.value)">'+
-      '<div class="small muted">Digite o CPF completo ou só os últimos 4 números. É para quem chegou sem o QR Code.</div></div>'+
-      '<div class="field"><label>Código de 6 dígitos do ingresso</label>'+
-      '<div class="row" style="flex-wrap:nowrap"><input id="manual-code6" inputmode="numeric" autocomplete="off" maxlength="6" value="'+esc((ui.portDraft&&ui.portDraft.code6)||"")+'" placeholder="Ex.: 483920" style="font-size:1.35rem;letter-spacing:.2em;text-align:center" onkeydown="if(event.key===\'Enter\')manualCheckin6()">'+
-      '<button class="btn primary" onclick="manualCheckin6()">Validar</button></div>'+
-      '<div class="small muted">É o número grande do ingresso, para quando o QR Code falhar.</div></div>'+
-      '<div class="field"><label>Digitar código do ingresso</label>'+
-      '<div class="row" style="flex-wrap:nowrap"><input id="manual-code" value="'+esc((ui.portDraft&&ui.portDraft.code)||"")+'" placeholder="Ex.: BV-ABCD2345" style="text-transform:uppercase" onkeydown="if(event.key===\'Enter\')manualCheckin()">'+
-      '<button class="btn primary" onclick="manualCheckin()">Validar</button></div></div>'+
-      '<div class="field"><label>Buscar por nome ou WhatsApp</label><input id="port-search" value="'+esc((ui.portDraft&&ui.portDraft.busca)||"")+'" placeholder="Digite o nome do comprador" oninput="portSearch(this.value)"></div></div>'+
-      '<div id="port-results">'+((ui.portDraft&&ui.portDraft.resultados)||"")+'</div>';
-  }
   html+='</div>';
   var recentes=state.checkins.filter(function(c){return c.eventoId===ui.portariaEventId;}).slice(0,10);
   if(recentes.length){
@@ -3958,11 +3968,33 @@ function toggleScanner(){
   scanner=new Html5Qrcode("reader");
   ui.scannerOn=true;
   var btn=$("scan-btn"); if(btn) btn.textContent="Parar câmera";
-  scanner.start({facingMode:"environment"},{fps:10,qrbox:{width:250,height:250}},
-    function(decoded){ stopScanner(); processCheckin(decoded); },
-    function(){})
-  .catch(function(err){ ui.scannerOn=false; scanner=null;
-    toast("Não consegui abrir a câmera. Permita o acesso à câmera no navegador ou digite o código.","err"); render(); });
+  /* 2.39: pede a melhor camera que o aparelho/navegador tiver
+     (traseira, ate Full HD, foco continuo). Tudo "ideal": se o
+     navegador recusar, cai para o pedido simples de antes. */
+  var configLeitura={fps:10,qrbox:function(w,h){
+    var lado=Math.max(220,Math.floor(Math.min(w,h)*0.78));
+    return {width:lado,height:lado};}};
+  function aoLer(decoded){ stopScanner(); processCheckin(decoded); }
+  function focoContinuo(){
+    try{
+      if(scanner&&scanner.applyVideoConstraints)
+        scanner.applyVideoConstraints({advanced:[{focusMode:"continuous"}]})
+          .catch(function(){});
+    }catch(e){}
+  }
+  scanner.start({facingMode:{ideal:"environment"},
+      width:{ideal:1920},height:{ideal:1080},
+      frameRate:{ideal:30},advanced:[{focusMode:"continuous"}]},
+    configLeitura,aoLer,function(){})
+  .then(focoContinuo)
+  .catch(function(){
+    if(!ui.scannerOn||!scanner) return;
+    scanner.start({facingMode:"environment"},
+      {fps:10,qrbox:{width:250,height:250}},aoLer,function(){})
+    .then(focoContinuo)
+    .catch(function(err){ ui.scannerOn=false; scanner=null;
+      toast("Não consegui abrir a câmera. Permita o acesso à câmera no navegador ou digite o código.","err"); render(); });
+  });
 }
 function extractToken(raw){
   var s=String(raw||"").trim();
@@ -4924,7 +4956,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.38",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.39",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
