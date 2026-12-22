@@ -234,6 +234,8 @@ label{font-size:.85rem;font-weight:600;color:var(--muted);display:block;margin:0
 .section{margin-bottom:18px}
 .section>h3{font-size:22px;margin-bottom:14px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.acoes-nu{display:flex;gap:6px;flex-wrap:nowrap;align-items:stretch;min-width:216px}
+.acoes-nu .btn{flex:1 1 0;min-width:0;padding:7px 4px;font-size:12px;line-height:1.15;text-align:center;white-space:normal}
 .row.between{justify-content:space-between}
 table{width:100%;border-collapse:collapse;font-size:.95rem}
 th,td{text-align:left;padding:11px 8px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -1499,7 +1501,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.28</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.29</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -3183,7 +3185,7 @@ function viewNaoUtilizados(){
             (whatsExibicao(t)?'<div class="small muted">'+esc(fmtWhats(whatsExibicao(t)))+'</div>':"")+'</td>'+
             '<td>'+tipoLabel(t.tipo)+'</td><td>'+money(t.valor)+'</td>'+
             '<td>'+(codigo6Valido(t.codigo6)?'<b>'+esc(t.codigo6)+'</b><div class="small muted">'+esc(t.codigo)+'</div>':esc(t.codigo))+'</td>'+
-            '<td><div class="row">'+
+            '<td><div class="acoes-nu">'+
             (podeExecutarDevolucao()
               ? '<button class="btn small" onclick="abrirDevolucaoIngresso('+jsArg(t.id)+',\'parcial\')">Devolução parcial</button>'+
                 '<button class="btn small primary" onclick="abrirDevolucaoIngresso('+jsArg(t.id)+',\'credito\')">Virar crédito</button>'
@@ -4827,7 +4829,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.28",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.29",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
