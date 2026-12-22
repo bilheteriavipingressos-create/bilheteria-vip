@@ -267,13 +267,27 @@ tr:last-child td{border-bottom:0}
 .event-card .body{padding:18px}
 .bar{height:8px;border-radius:99px;background:var(--bg2);overflow:hidden}
 .bar i{display:block;height:100%;background:var(--accent);border-radius:99px}
-.type-pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-@media(max-width:560px){.type-pick{grid-template-columns:1fr}}
-.type-opt{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:15px 16px;text-align:left;min-height:44px}
+/* 2.33: caixas de tipo iguais as do app 2.40 — icone SVG do genero/tipo
+   no topo, nome em uma linha so (fonte reduzida, sem quebrar nem
+   reticencias), preco e restantes centrados. As 4 caixas tem a mesma
+   largura e altura em qualquer tela, inclusive celular estreito. */
+.type-pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:8px}
+.type-opt{border:1px solid var(--line);background:var(--bg);border-radius:12px;
+  padding:10px 4px;text-align:center;min-height:106px;color:var(--text);
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:1px}
 .type-opt:hover{border-color:var(--line-strong)}
-.type-opt.sel{border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.type-opt.sel{border-color:var(--accent);background:var(--accent-soft);
+  box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent-text)}
 .type-opt:disabled{opacity:.5;cursor:not-allowed}
-.type-opt b{display:block;font-size:1rem;margin-bottom:2px}
+.type-opt .t-ico{height:28px;display:flex;align-items:center;justify-content:center;color:inherit}
+.type-opt .t-ico svg{height:26px;width:auto;display:block}
+.type-opt b{display:block;font-family:"Barlow Condensed","Barlow",sans-serif;font-weight:700;
+  font-size:clamp(13px,3.9vw,17px);line-height:1.15;text-transform:uppercase;
+  white-space:nowrap;color:inherit}
+.type-opt .t-preco{font-size:15px;font-weight:700;line-height:1.25;white-space:nowrap;color:inherit}
+.type-opt .t-resto{font-family:"Barlow Condensed","Barlow",sans-serif;font-weight:600;
+  font-size:13.5px;line-height:1.2;white-space:nowrap;color:var(--muted)}
+.type-opt .t-resto.esgotado{color:var(--red-text)}
 .batch-row{background:transparent!important;border:0;border-top:1px solid var(--line);border-radius:0;
   box-shadow:none;padding:18px 0 4px!important;margin-bottom:8px!important}
 /* Ingresso virtual — faixa grafite com detalhe laranja */
@@ -349,7 +363,7 @@ tr:last-child td{border-bottom:0}
 .tema-opcoes{display:flex;gap:8px}.tema-opcoes .btn{flex:1;min-height:48px}
 code{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:.85em}
 details summary{min-height:36px}
-/* ============ Impressão de cupom térmico (2.32) ============
+/* ============ Impressão de cupom térmico (2.33) ============
    Papel 80mm (util ~72mm) ou 58mm (~48mm), preto no branco.
    QR 30% maior que o da 2.16: 39mm no 80mm e ~35mm no 58mm, com o
    codigo de 6 digitos grande AO LADO do QR (dados acima dele no
@@ -457,6 +471,15 @@ var TYPE_LABEL = {masculino:"Masculino", feminino:"Feminino", casal:"Casal", cor
    administrador (regra fixa do sistema, sem chave para desligar). */
 var PAID_TYPES = ["masculino","feminino","casal"];
 var ALL_TYPES = ["masculino","feminino","casal","cortesia"];
+/* 2.33: icone SVG inline de cada tipo (paths, currentColor, sem emoji),
+   mesmos paths dos vetores do app 2.40: masculino, feminino, casal com
+   os dois simbolos lado a lado e cortesia ingresso com estrela. */
+var TYPE_ICONS = {
+  masculino:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 8.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 1 0 0-11"/><path d="M13.9 10.1 20 4M15 4h5v5"/></svg>',
+  feminino:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 1 0 0-11"/><path d="M12 14.5V21M8.5 17.8h7"/></svg>',
+  casal:'<svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 1 0 0-9.6"/><path d="M11.4 11.6 16 7M12.5 7H16v3.5"/><path d="M24 4.7a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 1 0 0-9.6"/><path d="M24 14.3V21M20.8 17.8h6.4"/></svg>',
+  cortesia:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/><path d="M12 8.4l1.1 2.25 2.48.36-1.8 1.75.43 2.47L12 14.05l-2.21 1.18.43-2.47-1.8-1.75 2.48-.36z"/></svg>'
+};
 function isAdmin(){ var u=me(); return !!(u&&u.perfil==="administrador"); }
 function isCortesia(t){ return !!t&&(t.tipo==="cortesia"||t.pagamento==="cortesia"); }
 /* Venda avulsa (sem cliente): as regras do Firestore exigem comprador e
@@ -1517,7 +1540,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.32</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.33</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -2467,14 +2490,20 @@ function viewVender(){
     html+='<label>Tipo de ingresso</label><div class="type-pick" style="margin-bottom:14px">'+
       tiposVenda.map(function(tp){
         var r=remaining(batch,tp), tot=Number(batch["qtd_"+tp])||0;
-        var preco = tp==="cortesia" ? "Grátis (R$ 0)" : money(batch["preco_"+tp]);
-        var resto = tp==="cortesia"
-          ? (tot===0?"Sem cortesia neste lote (quantidade 0 em Eventos)":r===0?"Cortesias esgotadas":emittedCount(batch,tp)+" emitida(s) · "+r+" restante(s)")
-          : (r===0?"Esgotado":r+" restante(s)");
-        return '<button type="button" class="type-opt'+(ui.sellType===tp?" sel":"")+'" '+(r===0?"disabled":"")+' onclick="captureSellDraft();ui.sellType='+jsArg(tp)+';render()">'+
-          '<b>'+TYPE_LABEL[tp]+(tp==="casal"?" (2 pessoas)":tp==="cortesia"?" (só administrador)":"")+'</b>'+
-          '<span style="color:var(--accent-text);font-weight:700">'+preco+'</span><br>'+
-          '<span class="small muted">'+resto+'</span></button>';
+        var preco = tp==="cortesia" ? "Grátis" : money(batch["preco_"+tp]);
+        /* 2.33: caixa igual a do app (icone, nome, preco, restantes).
+           O detalhe que nao cabe na caixa (casal 2 pessoas, cortesia
+           so administrador/emitidas/sem cortesia no lote) vai no
+           rotulo acessivel e na dica ao passar o mouse. */
+        var resto = r===0 ? "Esgotado" : r+" restantes";
+        var detalhe = tp==="casal" ? " (2 pessoas)"
+          : tp==="cortesia" ? " (só administrador"+(tot===0?"; sem cortesia neste lote, quantidade 0 em Eventos":"; "+emittedCount(batch,tp)+" emitida(s)")+")" : "";
+        var rotulo = TYPE_LABEL[tp]+detalhe+", "+preco+", "+resto;
+        return '<button type="button" class="type-opt'+(ui.sellType===tp?" sel":"")+'" '+(r===0?"disabled":"")+' aria-label="'+esc(rotulo)+'" title="'+esc(rotulo)+'" onclick="captureSellDraft();ui.sellType='+jsArg(tp)+';render()">'+
+          '<span class="t-ico">'+TYPE_ICONS[tp]+'</span>'+
+          '<b>'+TYPE_LABEL[tp]+'</b>'+
+          '<span class="t-preco">'+preco+'</span>'+
+          '<span class="t-resto'+(r===0?" esgotado":"")+'">'+resto+'</span></button>';
       }).join("")+'</div>';
     if(ehCortesia)
       html+='<div class="notice" style="margin-bottom:14px"><span class="dot"></span><div><b>Ingresso cortesia.</b> <span class="muted">Valor R$ 0, sem entrar no faturamento e sem gerar comissão. Baixa da quantidade de cortesias do lote e o ingresso virtual sai identificado como <b>CORTESIA</b>.</span></div></div>';
@@ -4843,7 +4872,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.31",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.33",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
