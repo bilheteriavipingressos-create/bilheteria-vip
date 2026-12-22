@@ -314,6 +314,15 @@ tr:last-child td{border-bottom:0}
 .switch-row input[type=checkbox]{width:21px;height:21px;min-height:21px;accent-color:var(--accent);flex:none}
 .modal-bg{position:fixed;inset:0;background:rgba(18,18,22,.55);z-index:80;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:18px}
 .modal{background:var(--panel);border-radius:18px;width:min(660px,100%);padding:24px;margin:auto;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+.modal-usuario{max-height:calc(100dvh - 36px);overflow:auto;padding:20px 20px 0}
+.modal-usuario .modal-acoes{position:sticky;bottom:0;background:var(--panel);display:flex;gap:10px;padding:14px 0 18px;margin-top:16px}
+.modal-usuario .modal-acoes .btn{flex:1}
+.user-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.user-card{border:1px solid var(--border);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:5px}
+.user-card .user-topo{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.user-card .user-topo b{flex:1;min-width:0;overflow-wrap:anywhere}
+.user-card .user-acoes{display:flex;gap:8px;margin-top:auto;padding-top:10px}
+.user-card .user-acoes .btn{flex:1}
 .toast-wrap{position:fixed;bottom:calc(20px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));left:50%;transform:translateX(-50%);z-index:99;display:flex;flex-direction:column;gap:8px;width:min(440px,92vw)}
 .toast{background:#2B303A;color:#fff;border:1px solid var(--line);border-radius:12px;
   padding:13px 20px;font-weight:600;box-shadow:0 14px 34px rgba(0,0,0,.35);text-align:center;
@@ -1325,7 +1334,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.18</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.19</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -3231,9 +3240,43 @@ function permCheckboxes(perms){
 function viewUsuarios(){
   if(!can("gerenciarUsuarios"))
     return '<div class="card empty"><p>Você não tem a permissão <b>Gerenciar usuários</b>.</p></div>';
-  var editing=ui.editingUserId?userById(ui.editingUserId):null;
-  var u=editing||{nome:"",email:"",whatsapp:"",perfil:"vendedor",ativo:true,permissoes:defaultPerms("vendedor"),comissaoModo:"padrao",comissaoValor:0};
-  var html='<div class="card section"><h3>'+(editing?"Editar operador":"Cadastrar operador")+'</h3>'+
+  /* 2.19: a tela abre direto na lista; cadastro/edicao vivem numa
+     caixa de dialogo aberta pelo botao (acao so pelos botoes: o
+     cartao nao abre nada ao clicar). */
+  var ativos=state.users.filter(function(x){return x.ativo;}).length;
+  var html='<div class="card section"><div class="row between" style="flex-wrap:wrap;gap:10px">'+
+    '<div><h3 style="margin:0">Operadores cadastrados</h3>'+
+    '<p class="small muted" style="margin:4px 0 0">'+state.users.length+' operador(es) · '+ativos+' ativo(s). Cada um entra com o próprio e-mail e senha; o perfil define as permissões padrão, ajustáveis uma a uma.</p></div>'+
+    '<button class="btn primary" onclick="openUserDialog(\'\')">+ Cadastrar usuário</button></div>';
+  if(!state.users.length)
+    html+='<p class="muted" style="margin-top:14px">Nenhum operador cadastrado ainda. Toque em <b>+ Cadastrar usuário</b>.</p>';
+  else
+    html+='<div class="user-grid" style="margin-top:14px">'+state.users.map(function(x){
+      var n=PERMS.filter(function(p){return x.permissoes&&x.permissoes[p[0]];}).length;
+      var padrao=JSON.stringify(x.permissoes)===JSON.stringify(defaultPerms(x.perfil));
+      return '<div class="user-card"><div class="user-topo"><b>'+esc(x.nome)+'</b>'+
+      '<span class="badge gold">'+ROLE_LABEL[x.perfil]+'</span>'+
+      (x.ativo?'<span class="badge green">Ativo</span>':'<span class="badge red">Desativado</span>')+'</div>'+
+      '<div class="small muted" style="overflow-wrap:anywhere">'+esc(x.email)+(x.whatsapp?' · '+esc(x.whatsapp):'')+'</div>'+
+      '<div class="small muted">'+n+' de '+PERMS.length+' permissões '+(padrao?'(padrão do perfil)':'<span class="badge yellow">personalizadas</span>')+' · '+esc(userComissaoLabel(x))+'</div>'+
+      '<div class="user-acoes"><button class="btn small" onclick="openUserDialog('+jsArg(x.id)+')">Editar</button>'+
+      (x.id!==me().id?'<button class="btn small '+(x.ativo?"danger":"")+'" onclick="toggleUserActive('+jsArg(x.id)+')">'+(x.ativo?"Desativar":"Reativar")+'</button>':"")+
+      '</div></div>';
+    }).join("")+'</div>';
+  html+='<p class="small muted" style="margin-top:12px">Padrões: <b>Administrador</b> = tudo (inclui emitir cortesia, cancelar qualquer ingresso vendido — de qualquer vendedor —, ver comissões de todos e marcar comissão como paga) · <b>Vendedor</b> = vender, reenviar, ver próprias vendas, eventos e <b>Clientes</b> (ver/cadastrar/editar; vê só a própria comissão) · <b>Porteiro</b> = check-in com câmera, buscar ingresso, contador de entradas e eventos (sem Clientes e sem comissão). Excluir cliente é só do administrador, mesmo com a permissão Clientes ligada. O menu e as ações de cada operador respeitam as permissões marcadas.</p></div>';
+  return html;
+}
+/* Caixa de dialogo de cadastro/edicao (mesmo formulario de antes).
+   rascunho opcional restaura os dados digitados (ex.: ao cancelar a
+   confirmacao de reaproveitar login existente); senha nunca volta. */
+function openUserDialog(id,rascunho){
+  if(!can("gerenciarUsuarios")) return toast("Você não tem a permissão Gerenciar usuários.","err");
+  var editing=id?userById(id):null;
+  if(id&&!editing) return toast("Operador não encontrado. Atualize a lista e tente de novo.","err");
+  ui.editingUserId=editing?editing.id:"";
+  var u=rascunho||editing||{nome:"",email:"",whatsapp:"",perfil:"vendedor",ativo:true,permissoes:defaultPerms("vendedor"),comissaoModo:"padrao",comissaoValor:0};
+  $("modal-root").innerHTML='<div class="modal-bg" onclick="if(event.target===this)closeUserDialog()"><div class="modal modal-usuario" role="dialog" aria-modal="true" aria-label="'+(editing?"Editar usuário":"Cadastrar usuário")+'">'+
+    '<h3 style="margin:0 0 6px">'+(editing?"Editar operador":"Cadastrar operador")+'</h3>'+
     '<p class="small muted" style="margin-bottom:14px">Ao escolher o perfil, as permissões padrão já vêm marcadas. Você pode <b>alterar permissões individuais</b> de cada usuário (ex.: deixar um vendedor cancelar ingresso) e restaurar o padrão quando quiser.</p>'+
     '<div class="grid2"><div class="field"><label>Nome *</label><input id="us-nome" value="'+esc(u.nome)+'" placeholder="Nome do operador"></div>'+
     '<div class="field"><label>E-mail (login) *</label><input id="us-email" type="email" value="'+esc(u.email)+'" placeholder="operador@email.com"></div>'+
@@ -3253,23 +3296,19 @@ function viewUsuarios(){
     '<div class="row between" style="margin:8px 0 10px"><b>Permissões deste usuário</b>'+
     '<button type="button" class="btn small" onclick="applyRoleDefaults();toast(\'Permissões restauradas para o padrão do perfil. Salve para aplicar.\')">↺ Restaurar padrão do perfil</button></div>'+
     '<div id="perm-area">'+permCheckboxes(u.permissoes||defaultPerms(u.perfil))+'</div>'+
-    '<div class="row" style="margin-top:18px"><button class="btn primary" onclick="saveUser()">'+(editing?"Salvar alterações":"Salvar operador")+'</button>'+
-    (editing?'<button class="btn ghost" onclick="ui.editingUserId=\'\';render()">Cancelar edição</button>':"")+'</div></div>';
-  html+='<div class="card section"><h3>Operadores cadastrados</h3><div class="table-wrap"><table>'+
-    '<tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Permissões</th><th>Situação</th><th>Ações</th></tr>'+
-    state.users.map(function(x){
-      var n=PERMS.filter(function(p){return x.permissoes&&x.permissoes[p[0]];}).length;
-      var padrao=JSON.stringify(x.permissoes)===JSON.stringify(defaultPerms(x.perfil));
-      return '<tr><td><b>'+esc(x.nome)+'</b><div class="small muted">'+esc(x.whatsapp||"sem WhatsApp")+'</div></td>'+
-      '<td>'+esc(x.email)+'</td><td><span class="badge gold">'+ROLE_LABEL[x.perfil]+'</span><div class="small muted" style="margin-top:4px">'+esc(userComissaoLabel(x))+'</div></td>'+
-      '<td>'+n+' de '+PERMS.length+(padrao?' <span class="small muted">(padrão)</span>':' <span class="badge yellow">personalizadas</span>')+'</td>'+
-      '<td>'+(x.ativo?'<span class="badge green">Ativo</span>':'<span class="badge red">Desativado</span>')+'</td>'+
-      '<td><div class="row" style="flex-wrap:nowrap"><button class="btn small" onclick="ui.editingUserId='+jsArg(x.id)+';render();window.scrollTo(0,0)">Editar</button>'+
-      (x.id!==me().id?'<button class="btn small '+(x.ativo?"danger":"")+'" onclick="toggleUserActive('+jsArg(x.id)+')">'+(x.ativo?"Desativar":"Reativar")+'</button>':"")+
-      '</div></td></tr>';
-    }).join("")+'</table></div>'+
-    '<p class="small muted" style="margin-top:10px">Padrões: <b>Administrador</b> = tudo (inclui emitir cortesia, cancelar qualquer ingresso vendido — de qualquer vendedor —, ver comissões de todos e marcar comissão como paga) · <b>Vendedor</b> = vender, reenviar, ver próprias vendas, eventos e <b>Clientes</b> (ver/cadastrar/editar; vê só a própria comissão) · <b>Porteiro</b> = check-in com câmera, buscar ingresso, contador de entradas e eventos (sem Clientes e sem comissão). Excluir cliente é só do administrador, mesmo com a permissão Clientes ligada. O menu e as ações de cada operador respeitam as permissões marcadas.</p></div>';
-  return html;
+    '<div class="modal-acoes"><button class="btn ghost" onclick="closeUserDialog()">Cancelar</button>'+
+    '<button class="btn primary" onclick="saveUser()">'+(editing?"Salvar alterações":"Cadastrar")+'</button></div></div></div>';
+  var nomeEl=$("us-nome"); if(nomeEl&&nomeEl.focus) nomeEl.focus();
+}
+function closeUserDialog(){ ui.editingUserId=""; closeModal(); }
+function capturarFormUsuario(){
+  if(!$("us-nome")) return null;
+  var perms={}; PERMS.forEach(function(p){perms[p[0]]=false;});
+  document.querySelectorAll(".perm-check:checked").forEach(function(c){perms[c.value]=true;});
+  return {nome:$("us-nome").value,email:$("us-email").value,whatsapp:$("us-wa").value,
+    perfil:$("us-perfil").value,ativo:$("us-ativo").value==="1",permissoes:perms,
+    comissaoModo:$("us-comissao-modo").value,
+    comissaoValor:parseFloat(String($("us-comissao-valor").value).replace(",","."))||0};
 }
 function applyRoleDefaults(){
   var role=$("us-perfil").value;
@@ -3351,7 +3390,7 @@ function saveUser(){
   if(senha) setLocalPassword(u,senha);
   if(!editing) state.users.push(u);
   audit(editing?"Editou operador":"Cadastrou operador", nome+" ("+ROLE_LABEL[perfil]+") · "+userComissaoLabel({comissaoModo:comissaoModo,comissaoValor:comissaoValor}));
-  ui.editingUserId=""; save(); render();
+  ui.editingUserId=""; closeModal(); save(); render();
   toast(editing?"Operador atualizado!":"Operador cadastrado! Passe o e-mail e a senha para "+nome+".");
 }
 function toggleUserActive(id){
@@ -5706,7 +5745,7 @@ function saveUserFirestore(editing,d){
       toast("Operador atualizado no Firestore!");
     }).then(function(){
       audit("Editou operador",d.nome+" ("+ROLE_LABEL[d.perfil]+") · "+userComissaoLabel(d));
-      ui.editingUserId=""; save(); liberaBusy("usuario"); render();
+      ui.editingUserId=""; closeModal(); save(); liberaBusy("usuario"); render();
     }).catch(function(e){
       limparSenha(); liberaBusy("usuario");
       toast("Erro ao salvar operador: "+fsErr(e),"err");
@@ -5714,6 +5753,7 @@ function saveUserFirestore(editing,d){
     return;
   }
   toast("Criando login do operador no Firebase Authentication...");
+  var rascunhoUsuario=null;
   createAuthUser(d.email,d.senha).then(function(res){
     var uid2=res.uid;
     function gravarPerfil(){
@@ -5723,6 +5763,7 @@ function saveUserFirestore(editing,d){
     if(!res.existente) return gravarPerfil();
     /* Auth ja existia: so reaproveita com confirmacao, mostrando se
        ja ha perfil cadastrado para esse login. */
+    rascunhoUsuario=capturarFormUsuario();
     return fbDb.collection("usuarios").doc(uid2).get()
       .then(function(snap){
         var perfilExistente=snap.exists?snap.data():null;
@@ -5751,12 +5792,14 @@ function saveUserFirestore(editing,d){
     if(!state.users.some(function(u){return u.id===uid2;}))
       state.users.push(Object.assign({id:uid2,criadoEm:Date.now()},clean2));
     audit("Cadastrou operador",d.nome+" ("+ROLE_LABEL[d.perfil]+") · "+userComissaoLabel(d));
-    save(); liberaBusy("usuario"); render();
+    ui.editingUserId=""; closeModal(); save(); liberaBusy("usuario"); render();
     toast("Operador cadastrado! Passe o e-mail e a senha para "+d.nome+".");
   }).catch(function(e){
     limparSenha(); liberaBusy("usuario");
-    if(e&&e.message==="CANCELADO_REAPROVEITAR")
+    if(e&&e.message==="CANCELADO_REAPROVEITAR"){
+      if(typeof rascunhoUsuario!=="undefined"&&rascunhoUsuario) openUserDialog("",rascunhoUsuario);
       return toast("Cadastro cancelado: o login existente não foi reaproveitado nem alterado.","err");
+    }
     toast("Erro ao cadastrar operador: "+(/invalid-credential|wrong-password/.test((e&&e.code)||"")
       ? "este e-mail já tem login no banco com outra senha. Use a senha já criada para este operador ou cadastre com outro e-mail."
       : fsErr(e)),"err");
