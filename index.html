@@ -349,13 +349,13 @@ tr:last-child td{border-bottom:0}
 .tema-opcoes{display:flex;gap:8px}.tema-opcoes .btn{flex:1;min-height:48px}
 code{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:.85em}
 details summary{min-height:36px}
-/* ============ Impressão de cupom térmico compacto (2.16) ============
+/* ============ Impressão de cupom térmico (2.32) ============
    Papel 80mm (util ~72mm) ou 58mm (~48mm), preto no branco.
-   QR ao lado dos dados essenciais e faixa inferior com codigo de
-   6 digitos + BV: cupom tipico 80mm ~65mm sem rodape / ~69mm com
-   rodape (antes ~165-176mm). QR 30mm no
-   80mm e 27mm no 58mm, legivel para a camera da portaria.
-   Todos os codigos mantidos: token secreto no QR, 6 digitos, BV. */
+   QR 30% maior que o da 2.16: 39mm no 80mm e ~35mm no 58mm, com o
+   codigo de 6 digitos grande AO LADO do QR (dados acima dele no
+   80mm; no 58mm os dados descem para baixo, em largura total).
+   Sem faixa inferior separada. Todos os codigos mantidos: token
+   secreto no QR, 6 digitos, BV. */
 #print-root{display:none}
 @media print{
   @page{size:80mm auto;margin:0}
@@ -385,13 +385,17 @@ details summary{min-height:36px}
   .c-quando{text-align:center;font-weight:600;font-size:8pt;margin-top:.3mm;
     overflow-wrap:anywhere}
   body.papel-58 .c-quando{font-size:7.8pt}
-  .c-main{display:flex;gap:3mm;align-items:flex-start;margin-top:1.2mm;
-    border-top:1px solid #000;padding-top:1.2mm}
-  body.papel-58 .c-main{gap:2mm}
-  .c-qr{flex:none;line-height:0;background:#fff}
-  .c-qr img,.c-qr canvas{width:30mm;height:30mm;image-rendering:pixelated}
-  body.papel-58 .c-qr img,body.papel-58 .c-qr canvas{width:27mm;height:27mm}
-  .c-dados{flex:1;min-width:0}
+  .c-main{display:grid;grid-template-columns:39mm 1fr;column-gap:3mm;
+    grid-template-areas:"qr dados" "qr codigos";align-items:start;
+    margin-top:1.2mm;border-top:1px solid #000;padding-top:1.2mm}
+  body.papel-58 .c-main{grid-template-columns:35.1mm 1fr;column-gap:2mm;
+    grid-template-areas:"qr codigos" "dados dados"}
+  .c-qr{grid-area:qr;line-height:0;background:#fff}
+  .c-qr img,.c-qr canvas{width:39mm;height:39mm;image-rendering:pixelated}
+  body.papel-58 .c-qr img,body.papel-58 .c-qr canvas{width:35.1mm;height:35.1mm}
+  .c-dados{grid-area:dados;min-width:0}
+  body.papel-58 .c-dados{margin-top:1.2mm;border-top:1px dotted #999;
+    padding-top:.8mm}
   .c-comprador{font-size:10.5pt;font-weight:700;line-height:1.15;overflow-wrap:anywhere}
   body.papel-58 .c-comprador{font-size:8.5pt}
   body.papel-58 .c-linha{font-size:7.8pt;padding:.45mm 0}
@@ -399,17 +403,17 @@ details summary{min-height:36px}
     overflow-wrap:anywhere}
   .c-linha:last-child{border-bottom:0}
   .c-linha.suave{font-weight:500;color:#222}
-  .c-codigos{display:flex;justify-content:space-between;align-items:flex-end;gap:3mm;
-    border-top:2.5px solid #000;margin-top:1.2mm;padding-top:1mm}
-  .c-codigo-lbl{font-size:6.5pt;font-weight:700;letter-spacing:.18em;
+  .c-codigos{grid-area:codigos;align-self:end;min-width:0;padding-top:1mm}
+  body.papel-58 .c-codigos{align-self:center}
+  .c-codigo-lbl{font-size:6.5pt;font-weight:700;letter-spacing:.14em;
     text-transform:uppercase;line-height:1.15}
-  .c-codigo6{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:22pt;
-    font-weight:700;letter-spacing:.12em;line-height:1.02}
-  body.papel-58 .c-codigo6{font-size:19pt}
-  .c-bv{text-align:right}
-  .c-bv .num{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:13pt;
-    font-weight:700;letter-spacing:.05em;line-height:1.1;white-space:nowrap}
-  body.papel-58 .c-bv .num{font-size:10.5pt}
+  body.papel-58 .c-codigo-lbl{font-size:5.5pt;letter-spacing:.08em}
+  .c-codigo6{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:26pt;
+    font-weight:700;letter-spacing:.05em;line-height:1.02;white-space:nowrap}
+  body.papel-58 .c-codigo6{font-size:13pt;letter-spacing:0}
+  .c-bv .num{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:12pt;
+    font-weight:700;letter-spacing:.04em;line-height:1.15;white-space:nowrap}
+  body.papel-58 .c-bv .num{font-size:8pt;white-space:normal;overflow-wrap:anywhere}
   .c-rodape{text-align:center;font-size:7.5pt;font-weight:600;margin-top:.8mm;
     overflow-wrap:anywhere}
   .c-corte{border-top:1.5px dashed #000;margin-top:1.2mm}
@@ -1513,7 +1517,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.31</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.32</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -3566,17 +3570,15 @@ function cupomHtml(t,via,vias,teste){
         (cpfLinha?'<div class="c-linha suave">'+cpfLinha+'</div>':"")+
         (teste?'<div class="c-linha suave">Não vale como ingresso</div>':"")+
       '</div>'+
-    '</div>'+
-    '<div class="c-codigos">'+
-      (tem6
-        ?'<div><div class="c-codigo-lbl">Código de 6 dígitos</div>'+
-           '<div class="c-codigo6">'+esc(t.codigo6)+'</div></div>'+
-         '<div class="c-bv"><div class="c-codigo-lbl">Código</div>'+
-           '<div class="num">'+esc(t.codigo)+'</div></div>'
-        :'<div><div class="c-codigo-lbl">Código do ingresso</div>'+
-           '<div class="c-codigo6" style="font-size:17pt;letter-spacing:.05em">'+esc(t.codigo)+'</div></div>'+
-         '<div class="c-bv"><div class="c-codigo-lbl">Portaria</div>'+
-           '<div class="num" style="font-size:10pt">Apresente o QR</div></div>')+
+      '<div class="c-codigos">'+
+        (tem6
+          ?'<div class="c-codigo-lbl">Código de 6 dígitos</div>'+
+           '<div class="c-codigo6">'+esc(t.codigo6)+'</div>'+
+           '<div class="c-bv"><div class="num">'+esc(t.codigo)+'</div></div>'
+          :'<div class="c-codigo-lbl">Código do ingresso</div>'+
+           '<div class="c-bv"><div class="num" style="font-size:15pt">'+esc(t.codigo)+'</div></div>'+
+           '<div class="c-linha suave">Apresente o QR na portaria</div>')+
+      '</div>'+
     '</div>'+
     ((cfg.rodapeCupom||"").trim()?'<div class="c-rodape">'+esc(cfg.rodapeCupom.trim())+'</div>':"")+
     (vias>1?'<div class="c-rodape">Via '+via+' de '+vias+'</div>':"")+
