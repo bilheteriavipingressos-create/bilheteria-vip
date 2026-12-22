@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
-<meta name="bilheteria-version" content="2.14" />
+<meta name="bilheteria-version" content="2.16" />
 <meta name="referrer" content="no-referrer" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://unpkg.com https://www.gstatic.com https://www.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.emailjs.com https://www.google.com https://recaptcha.google.com; frame-src https://www.google.com https://recaptcha.google.com; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'" />
 <link rel="icon" href="data:," />
@@ -19,33 +19,40 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check-compat.js"></script>
 <style>
+/* Tema corporativo ProTech 3.12: claro cinza clarinho/cards brancos/
+   grafite, escuro grafite, laranja #F26A0A so nos destaques.
+   Escolha Claro/Escuro/Automatico neste navegador (localStorage). */
 :root{
   color-scheme:light;
-  --accent:#f26a0a; --accent-ink:#FFFFFF;
-  --accent-dark:color-mix(in srgb,var(--accent) 86%,#000);
-  --accent-text:color-mix(in srgb,var(--accent) 74%,#000);
-  --accent-soft:color-mix(in srgb,var(--accent) 11%,#fff);
-  --ink:#26262a; --sidebar:#222226; --sidebar-2:#2c2c31;
-  --bg:#f3f3f4; --bg2:#e9e9ec; --panel:#ffffff; --panel2:#f3f3f4;
-  --line:#e2e2e6; --line-strong:#c9c9d1;
-  --text:#26262a; --muted:#63636c;
-  --green:#159947; --green-soft:#e6f6ec; --green-text:#0f7a37;
-  --yellow:#b97a06; --yellow-soft:#fdf3e0; --yellow-text:#8f5c04;
-  --red:#d64545; --red-soft:#fdecec; --red-text:#c23333;
+  --accent:#F26A0A; --accent-ink:#FFFFFF;
+  --accent-dark:#CC5404;
+  --accent-text:#B84A00;
+  --accent-soft:#FFF1E6;
+  --ink:#1F242C; --sidebar:#2B303A; --sidebar-2:#3A404C;
+  --menu-bg:#FFFFFF; --menu-text:#1F242C; --menu-muted:#5F6875;
+  --menu-line:#E2E5EB; --menu-soft:#F3F4F6;
+  --bg:#F3F4F6; --bg2:#EEF0F3; --panel:#FFFFFF; --panel2:#F3F4F6;
+  --line:#E2E5EB; --line-strong:#C9CED6;
+  --text:#1F242C; --muted:#5F6875;
+  --green:#15803D; --green-soft:#E7F6EC; --green-text:#166534;
+  --yellow:#D97706; --yellow-soft:#FFF4D6; --yellow-text:#92400E;
+  --red:#DC2626; --red-soft:#FDECEC; --red-text:#B91C1C;
   --radius:14px;
-  --shadow:0 1px 2px rgba(20,20,25,.06),0 4px 14px rgba(20,20,25,.05);
+  --shadow:0 1px 2px rgba(31,36,44,.06),0 4px 14px rgba(31,36,44,.05);
 }
 body.dark{
   color-scheme:dark;
-  --bg:#141417; --bg2:#1c1c20; --panel:#1f1f24; --panel2:#26262c;
-  --line:#33333b; --line-strong:#4a4a55;
-  --text:#f2f2f4; --muted:#a9a9b3;
-  --sidebar:#1a1a1e; --sidebar-2:#26262c;
-  --accent-text:color-mix(in srgb,var(--accent) 58%,#fff);
-  --accent-soft:color-mix(in srgb,var(--accent) 20%,transparent);
-  --green:#2fbf63; --green-soft:#12301e; --green-text:#4cc96f;
-  --yellow:#e0a32e; --yellow-soft:#382c12; --yellow-text:#f0b84a;
-  --red:#e05c5c; --red-soft:#3a1d1d; --red-text:#ff8585;
+  --bg:#17191D; --bg2:#202329; --panel:#23262D; --panel2:#2B303A;
+  --line:#343943; --line-strong:#4B525E;
+  --text:#F4F5F7; --muted:#AEB6C2; --ink:#F4F5F7;
+  --sidebar:#202329; --sidebar-2:#2B303A;
+  --menu-bg:#202329; --menu-text:#F4F5F7; --menu-muted:#B8BFC9;
+  --menu-line:#343943; --menu-soft:#2B303A;
+  --accent-text:#FF9A4D;
+  --accent-soft:#3D2717;
+  --green:#22C55E; --green-soft:#173526; --green-text:#6EE7A0;
+  --yellow:#D97706; --yellow-soft:#3A2E14; --yellow-text:#FFC766;
+  --red:#F87171; --red-soft:#3B1D22; --red-text:#FF9A9A;
   --shadow:0 1px 2px rgba(0,0,0,.4);
 }
 *{box-sizing:border-box}
@@ -100,10 +107,11 @@ label{font-size:.85rem;font-weight:600;color:var(--muted);display:block;margin:0
 .notice .dot{width:9px;height:9px;border-radius:50%;background:var(--yellow);flex:none;margin-top:6px}
 .notice.ok{background:var(--green-soft)}
 .notice.ok .dot{background:var(--green)}
-/* Login — fundo grafite e card branco, como na ProTech */
+/* Login — tema corporativo: fundo cinza clarinho (claro) ou grafite
+   (escuro), card branco/grafite, laranja so nos destaques */
 .login-wrap{min-height:100dvh;display:flex;align-items:center;justify-content:center;position:relative;
-  padding:72px 16px 28px;background:var(--sidebar)}
-.login-card{width:min(408px,100%);padding:34px 30px;border-radius:20px;border:0;
+  padding:72px 16px 28px;background:var(--bg)}
+.login-card{width:min(408px,100%);padding:34px 30px;border-radius:20px;border:1px solid var(--line);
   box-shadow:0 24px 60px rgba(0,0,0,.45);text-align:center}
 .login-brand{display:flex;flex-direction:column;align-items:center;gap:8px;margin-bottom:20px}
 .login-brand b{font-family:"Barlow Condensed","Barlow",sans-serif;font-size:34px;font-weight:700;
@@ -118,31 +126,32 @@ label{font-size:.85rem;font-weight:600;color:var(--muted);display:block;margin:0
 .login-card details{margin-top:12px}
 .login-card summary{cursor:pointer;font-weight:600;font-size:.88rem;color:var(--muted);
   min-height:36px;display:flex;align-items:center}
-.login-side{display:flex;align-items:center;justify-content:center;padding:28px 16px;background:var(--sidebar)}
+.login-side{display:flex;align-items:center;justify-content:center;padding:28px 16px;background:var(--bg)}
 @media(max-width:480px){.login-card{padding:28px 22px}}
-/* Estrutura — menu lateral grafite retrátil, como na ProTech */
+/* Estrutura — menu lateral retrátil no tema (branco no claro,
+   grafite no escuro), como na ProTech 3.12 */
 .shell{display:grid;grid-template-columns:262px 1fr;min-height:100vh}
 .shell.collapsed{grid-template-columns:84px 1fr}
-.sidebar{background:var(--sidebar);color:#f4f4f5;padding:22px 16px;display:flex;flex-direction:column;gap:4px;
+.sidebar{background:var(--menu-bg);color:var(--menu-text);border-right:1px solid var(--menu-line);padding:22px 16px;display:flex;flex-direction:column;gap:4px;
   position:sticky;top:0;height:100vh;overflow-y:auto;overflow-x:hidden;transition:width .25s ease}
 .brand{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;
-  padding:4px 6px 18px;border-bottom:1px solid #38383f;margin-bottom:14px}
+  padding:4px 6px 18px;border-bottom:1px solid var(--menu-line);margin-bottom:14px}
 .brand img{border-radius:50%!important;object-fit:cover;background:#e8e8e8;box-shadow:0 6px 18px rgba(0,0,0,.35)}
 .mark{border-radius:50%;background:var(--accent);color:#fff;flex:none;
   display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,.35)}
 .mark svg{width:56%;height:56%}
 .brand b{font-family:"Barlow Condensed","Barlow",sans-serif;font-size:30px;font-weight:700;
-  line-height:1;letter-spacing:.04em;text-transform:uppercase;color:#fff;display:block;white-space:nowrap}
-.brand .small{font-size:12px;color:#b9b9c0;line-height:1.35}
+  line-height:1;letter-spacing:.04em;text-transform:uppercase;color:var(--menu-text);display:block;white-space:nowrap}
+.brand .small{font-size:12px;color:var(--menu-muted);line-height:1.35}
 .nav-btn{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:transparent;border:0;
-  border-radius:10px;padding:11px 12px;min-height:44px;font-weight:600;font-size:15.5px;color:#d8d8de;white-space:nowrap}
-.nav-btn:hover{background:var(--sidebar-2);color:#fff}
+  border-radius:10px;padding:11px 12px;min-height:44px;font-weight:600;font-size:15.5px;color:var(--menu-text);white-space:nowrap}
+.nav-btn:hover{background:var(--menu-soft);color:var(--menu-text)}
 .nav-btn.active{background:var(--accent);color:#fff}
 .nav-ico{width:20px;height:20px;flex:none;display:inline-flex}
 .nav-ico svg{width:20px;height:20px}
-.side-foot{margin-top:auto;border-top:1px solid #38383f;padding-top:14px}
-.side-user{background:var(--sidebar-2);border-radius:12px;padding:12px;margin-bottom:10px}
-.side-user b{display:block;font-size:15.5px;line-height:1.25;color:#fff}
+.side-foot{margin-top:auto;border-top:1px solid var(--menu-line);padding-top:14px}
+.side-user{background:var(--menu-soft);border-radius:12px;padding:12px;margin-bottom:10px}
+.side-user b{display:block;font-size:15.5px;line-height:1.25;color:var(--menu-text)}
 .side-user .badge{background:transparent;border:0;padding:0;margin-top:2px;color:var(--accent);
   font-size:12px;text-transform:uppercase;letter-spacing:.05em}
 .shell.collapsed .sidebar{padding:22px 12px}
@@ -180,10 +189,10 @@ label{font-size:.85rem;font-weight:600;color:var(--muted);display:block;margin:0
 .db-led.is-off .led{background:var(--red)}
 @keyframes ledPulse{50%{opacity:.35}}
 .login-led{position:absolute;top:max(16px,env(safe-area-inset-top,0px));right:16px;z-index:5;
-  background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.18);color:#d8d8de}
-.login-led.is-on{background:rgba(34,197,94,.16);color:#7ee2a3}
-.login-led.is-wait,.login-led.is-warn{background:rgba(224,163,46,.16);color:#f0c36b}
-.login-led.is-off{background:rgba(224,92,92,.16);color:#ff9c9c}
+  background:var(--panel);border-color:var(--line);color:var(--muted)}
+.login-led.is-on{background:var(--green-soft);color:var(--green-text)}
+.login-led.is-wait,.login-led.is-warn{background:var(--yellow-soft);color:var(--yellow-text)}
+.login-led.is-off{background:var(--red-soft);color:var(--red-text)}
 .btn-vender .lbl-short{display:none}
 .hamb{display:none}
 @media(max-width:860px){
@@ -264,7 +273,7 @@ tr:last-child td{border-bottom:0}
   position:relative;overflow:hidden;max-width:640px;box-shadow:var(--shadow)}
 .ticket-head{background:var(--sidebar);color:#fff;padding:18px 22px;border-bottom:4px solid var(--accent);
   -webkit-print-color-adjust:exact;print-color-adjust:exact}
-.ticket-head .small{color:#c9c9d1}
+.ticket-head .small{color:#C9CED6}
 .ticket-head h3{font-size:27px;text-transform:uppercase;margin:6px 0 3px;color:#fff}
 .ticket-body{padding:20px 22px}
 .ticket .perf{border-top:2px dashed var(--line-strong);padding-top:20px;
@@ -306,7 +315,7 @@ tr:last-child td{border-bottom:0}
 .modal-bg{position:fixed;inset:0;background:rgba(18,18,22,.55);z-index:80;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:18px}
 .modal{background:var(--panel);border-radius:18px;width:min(660px,100%);padding:24px;margin:auto;box-shadow:0 24px 60px rgba(0,0,0,.35)}
 .toast-wrap{position:fixed;bottom:calc(20px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));left:50%;transform:translateX(-50%);z-index:99;display:flex;flex-direction:column;gap:8px;width:min(440px,92vw)}
-.toast{background:#26262a;color:#fff;border:1px solid var(--line);border-radius:12px;
+.toast{background:#2B303A;color:#fff;border:1px solid var(--line);border-radius:12px;
   padding:13px 20px;font-weight:600;box-shadow:0 14px 34px rgba(0,0,0,.35);text-align:center;
   overflow-wrap:break-word;max-height:62dvh;overflow-y:auto}
 .toast.err{background:var(--red);border-color:var(--red);color:#fff}
@@ -314,55 +323,73 @@ tr:last-child td{border-bottom:0}
 .empty h3{color:var(--text);font-size:21px}
 .swatch{width:40px;height:40px;border-radius:50%;border:0;min-height:40px;padding:0}
 .swatch.sel{outline:2px solid var(--text);outline-offset:3px}
+.tema-opcoes{display:flex;gap:8px}.tema-opcoes .btn{flex:1;min-height:48px}
 code{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:.85em}
 details summary{min-height:36px}
-/* ============ Impressão de cupom térmico (balcão) ============
-   Papel cupom 80mm (largura útil ~72mm) ou 58mm (~48mm), preto no
-   branco, sem menu/botões/fundo colorido. A área #print-root só existe
-   na impressão; o tamanho da página é ajustado em Configurações. */
+/* ============ Impressão de cupom térmico compacto (2.16) ============
+   Papel 80mm (util ~72mm) ou 58mm (~48mm), preto no branco.
+   QR ao lado dos dados essenciais e faixa inferior com codigo de
+   6 digitos + BV: cupom tipico 80mm ~65mm sem rodape / ~69mm com
+   rodape (antes ~165-176mm). QR 30mm no
+   80mm e 27mm no 58mm, legivel para a camera da portaria.
+   Todos os codigos mantidos: token secreto no QR, 6 digitos, BV. */
 #print-root{display:none}
 @media print{
   @page{size:80mm auto;margin:0}
   html,body{background:#fff!important;margin:0!important;padding:0!important}
   #app,#modal-root,.toast-wrap,.sidebar,.topbar,.no-print,.db-led{display:none!important}
   #print-root{display:block!important}
-  .cupom{width:72mm;margin:0 auto;padding:2.5mm 0 1.2mm;background:#fff;color:#000;
-    font-family:"Barlow",Arial,Helvetica,sans-serif;font-size:9.5pt;line-height:1.25;
+  .cupom{width:72mm;margin:0 auto;padding:1.5mm 0 .5mm;background:#fff;color:#000;
+    font-family:"Barlow",Arial,Helvetica,sans-serif;font-size:9pt;line-height:1.22;
     break-after:page;page-break-after:always}
   .cupom:last-child{break-after:auto;page-break-after:auto}
-  body.papel-58 .cupom{width:48mm;font-size:8.5pt}
+  body.papel-58 .cupom{width:48mm;font-size:8pt}
   .c-center{text-align:center}
-  .c-bilheteria{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:15pt;
-    font-weight:700;text-transform:uppercase;letter-spacing:.03em;line-height:1.05}
-  body.papel-58 .c-bilheteria{font-size:12.5pt}
-  .c-sub{font-size:8pt;font-weight:600}
-  .c-tipo{border:2px solid #000;border-radius:1.5mm;text-align:center;padding:1.2mm .8mm;
-    margin:1.8mm 0;font-family:"Barlow Condensed","Barlow",Arial,sans-serif;
-    font-size:13.5pt;font-weight:700;text-transform:uppercase;letter-spacing:.04em;line-height:1.1}
-  body.papel-58 .c-tipo{font-size:11pt}
-  .c-evento{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:13.5pt;
-    font-weight:700;text-transform:uppercase;line-height:1.12;text-align:center}
+  .c-top{display:flex;justify-content:space-between;align-items:baseline;gap:3mm;
+    border-bottom:2.5px solid #000;padding-bottom:.8mm}
+  .c-bilheteria{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:12pt;
+    font-weight:700;text-transform:uppercase;letter-spacing:.03em;line-height:1.05;
+    overflow-wrap:anywhere}
+  body.papel-58 .c-bilheteria{font-size:11pt}
+  .c-tipo{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:10pt;
+    font-weight:700;text-transform:uppercase;letter-spacing:.03em;line-height:1.05;
+    text-align:right;flex:none}
+  body.papel-58 .c-tipo{font-size:9.5pt}
+  .c-evento{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:12pt;
+    font-weight:700;text-transform:uppercase;line-height:1.1;text-align:center;
+    margin-top:1mm;overflow-wrap:anywhere}
   body.papel-58 .c-evento{font-size:11pt}
-  .c-quando{text-align:center;font-weight:700;font-size:9.5pt;margin-top:.6mm}
-  .c-sep{border-top:1.5px dashed #000;margin:1.8mm 0}
-  .c-row{display:flex;justify-content:space-between;gap:3mm;padding:.7mm 0;
-    border-bottom:1px dotted #888}
-  .c-row .k{font-size:7.5pt;font-weight:700;text-transform:uppercase;letter-spacing:.05em;padding-top:.6mm;flex:none}
-  .c-row .v{font-weight:700;text-align:right;overflow-wrap:anywhere}
-  .c-comprador{font-size:11pt;font-weight:700;text-align:center;overflow-wrap:anywhere}
-  .c-codigo-lbl{text-align:center;font-size:7.5pt;font-weight:700;letter-spacing:.25em;text-transform:uppercase}
-  .c-codigo{text-align:center;font-family:"Barlow Condensed","Barlow",Arial,sans-serif;
-    font-size:19pt;font-weight:700;letter-spacing:.14em;line-height:1.1}
-  body.papel-58 .c-codigo{font-size:14pt}
-  .c-codigo6{font-size:30pt;letter-spacing:.14em}
-  body.papel-58 .c-codigo6{font-size:17pt;letter-spacing:.08em}
-  .c-qr{text-align:center;margin:1.5mm 0 1mm;line-height:0;background:#fff;padding:2mm 0}
-  .c-qr img,.c-qr canvas{width:40mm;height:40mm;image-rendering:pixelated}
-  body.papel-58 .c-qr img,body.papel-58 .c-qr canvas{width:32mm;height:32mm}
-  .c-rodape{text-align:center;font-size:8pt;font-weight:600;margin-top:1.2mm;overflow-wrap:anywhere}
-  .c-via{text-align:center;font-size:7.5pt;font-weight:700;letter-spacing:.2em;text-transform:uppercase;margin-top:1.2mm}
-  .c-corte{border-top:1.5px dashed #000;margin-top:2.2mm;padding-top:.8mm;text-align:center;
-    font-size:7pt;font-weight:700;letter-spacing:.3em;text-transform:uppercase}
+  .c-quando{text-align:center;font-weight:600;font-size:8pt;margin-top:.3mm;
+    overflow-wrap:anywhere}
+  body.papel-58 .c-quando{font-size:7.8pt}
+  .c-main{display:flex;gap:3mm;align-items:flex-start;margin-top:1.2mm;
+    border-top:1px solid #000;padding-top:1.2mm}
+  body.papel-58 .c-main{gap:2mm}
+  .c-qr{flex:none;line-height:0;background:#fff}
+  .c-qr img,.c-qr canvas{width:30mm;height:30mm;image-rendering:pixelated}
+  body.papel-58 .c-qr img,body.papel-58 .c-qr canvas{width:27mm;height:27mm}
+  .c-dados{flex:1;min-width:0}
+  .c-comprador{font-size:10.5pt;font-weight:700;line-height:1.15;overflow-wrap:anywhere}
+  body.papel-58 .c-comprador{font-size:8.5pt}
+  body.papel-58 .c-linha{font-size:7.8pt;padding:.45mm 0}
+  .c-linha{padding:.55mm 0;border-bottom:1px dotted #999;font-weight:600;
+    overflow-wrap:anywhere}
+  .c-linha:last-child{border-bottom:0}
+  .c-linha.suave{font-weight:500;color:#222}
+  .c-codigos{display:flex;justify-content:space-between;align-items:flex-end;gap:3mm;
+    border-top:2.5px solid #000;margin-top:1.2mm;padding-top:1mm}
+  .c-codigo-lbl{font-size:6.5pt;font-weight:700;letter-spacing:.18em;
+    text-transform:uppercase;line-height:1.15}
+  .c-codigo6{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:22pt;
+    font-weight:700;letter-spacing:.12em;line-height:1.02}
+  body.papel-58 .c-codigo6{font-size:19pt}
+  .c-bv{text-align:right}
+  .c-bv .num{font-family:"Barlow Condensed","Barlow",Arial,sans-serif;font-size:13pt;
+    font-weight:700;letter-spacing:.05em;line-height:1.1;white-space:nowrap}
+  body.papel-58 .c-bv .num{font-size:10.5pt}
+  .c-rodape{text-align:center;font-size:7.5pt;font-weight:600;margin-top:.8mm;
+    overflow-wrap:anywhere}
+  .c-corte{border-top:1.5px dashed #000;margin-top:1.2mm}
 }
 </style>
 <style id="print-page-style"></style>
@@ -1070,10 +1097,40 @@ function migrateFirebaseDefault(){
     try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){}
   }
 }
+/* Tema corporativo ProTech 3.12 (2.16): escolha Claro/Escuro/
+   Automatico guardada NESTE navegador; config.tema/corPrincipal do
+   Firestore nao mudam (regras intocadas). Sem escolha local, respeita
+   o tema antigo das configuracoes. */
+var TEMA_KEY="bilheteriaVipTema";
+function temaEscolhido(){
+  try{ var t=localStorage.getItem(TEMA_KEY);
+    if(t==="claro"||t==="escuro"||t==="automatico") return t; }catch(e){}
+  return (state&&state.config&&state.config.tema==="escuro")?"escuro":"claro";
+}
+function temaEscuroAtivo(){
+  var t=temaEscolhido();
+  if(t==="escuro") return true;
+  if(t==="claro") return false;
+  return !!(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);
+}
 function applyTheme(){
-  document.body.classList.toggle("dark", state.config.tema==="escuro");
-  document.body.classList.toggle("light", state.config.tema!=="escuro");
-  document.documentElement.style.setProperty("--accent", /^#[0-9A-Fa-f]{6}$/.test(state.config.corPrincipal||"")?state.config.corPrincipal:"#f26a0a");
+  var escuro=temaEscuroAtivo();
+  document.body.classList.toggle("dark", escuro);
+  document.body.classList.toggle("light", !escuro);
+  document.documentElement.style.setProperty("--accent","#F26A0A");
+  document.documentElement.style.colorScheme=escuro?"dark":"light";
+}
+function definirTema(t){
+  if(t!=="claro"&&t!=="escuro"&&t!=="automatico") return;
+  try{ localStorage.setItem(TEMA_KEY,t); }catch(e){}
+  applyTheme();
+  if(typeof render==="function") render();
+}
+if(window.matchMedia){
+  var mqTema=window.matchMedia("(prefers-color-scheme: dark)");
+  var aoMudarSistema=function(){ if(temaEscolhido()==="automatico"){ applyTheme(); if(typeof render==="function") render(); } };
+  if(mqTema.addEventListener) mqTema.addEventListener("change",aoMudarSistema);
+  else if(mqTema.addListener) mqTema.addListener(aoMudarSistema);
 }
 function confirmModal(title, body, okLabel, onOk){
   window._confirmOk = onOk;
@@ -1258,7 +1315,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.15</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.16</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -1419,13 +1476,13 @@ function renderShell(){
     nav+
     '<div class="side-foot"><div class="side-user"><b>'+esc(u.nome)+'</b><span class="badge gold">'+ROLE_LABEL[u.perfil]+'</span></div>'+
     '<button class="nav-btn collapse-btn" title="'+(ui.menuCollapsed?"Expandir menu":"Recolher menu")+'" onclick="ui.menuCollapsed=!ui.menuCollapsed;renderShell()"><span class="nav-ico">'+(ui.menuCollapsed?ICONS.expandir:ICONS.recolher)+'</span><span class="nav-label">'+(ui.menuCollapsed?"Expandir menu":"Recolher menu")+'</span></button>'+
-    '<button class="nav-btn" title="Alternar tema" onclick="toggleTheme()"><span class="nav-ico">'+(state.config.tema==="claro"?ICONS.lua:ICONS.sol)+'</span><span class="nav-label">'+(state.config.tema==="claro"?"Tema escuro":"Tema claro")+'</span></button>'+
+    '<button class="nav-btn" title="Trocar tema (Claro, Escuro ou Automático)" onclick="toggleTheme()"><span class="nav-ico">'+(temaEscuroAtivo()?ICONS.sol:ICONS.lua)+'</span><span class="nav-label">Tema: '+({claro:"Claro",escuro:"Escuro",automatico:"Automático"})[temaEscolhido()]+'</span></button>'+
     '<button class="nav-btn" title="Sair" onclick="doLogout()"><span class="nav-ico">'+ICONS.sair+'</span><span class="nav-label">Sair</span></button></div>'+
   '</aside><main class="main">'+
     '<div class="topbar"><button class="btn hamb" aria-label="Abrir menu" onclick="ui.menuOpen=true;renderShell()">☰</button>'+
     '<h2>'+VIEW_TITLES[ui.view]+'</h2>'+
     '<div class="topbar-user"><b>'+esc(u.nome)+'</b><span>'+ROLE_LABEL[u.perfil]+'</span></div>'+
-    '<button class="btn top-theme no-print" aria-label="'+(state.config.tema==="claro"?"Tema escuro":"Tema claro")+'" title="'+(state.config.tema==="claro"?"Tema escuro":"Tema claro")+'" onclick="toggleTheme()">'+(state.config.tema==="claro"?ICONS.lua:ICONS.sol)+'</button>'+
+    '<button class="btn top-theme no-print" aria-label="Tema: '+({claro:"Claro",escuro:"Escuro",automatico:"Automático"})[temaEscolhido()]+'. Toque para trocar" title="Tema: '+({claro:"Claro",escuro:"Escuro",automatico:"Automático"})[temaEscolhido()]+' (toque para trocar)" onclick="toggleTheme()">'+(temaEscuroAtivo()?ICONS.sol:ICONS.lua)+'</button>'+
     (can("vender")&&ui.view!=="vender"?'<button class="btn primary btn-vender no-print" onclick="go(\'vender\')"><span class="lbl-full">Vender ingresso</span><span class="lbl-short">Vender</span></button>':"")+
     dbLedHtml()+
     '</div>'+bancoBannerHtml()+
@@ -1443,7 +1500,10 @@ function renderShell(){
   else if(ui.view==="config") v.innerHTML=viewConfig();
   afterRender();
 }
-function toggleTheme(){ state.config.tema = state.config.tema==="claro"?"escuro":"claro"; save(false); render(); }
+function toggleTheme(){
+  var atual=temaEscolhido();
+  definirTema(atual==="claro"?"escuro":atual==="escuro"?"automatico":"claro");
+}
 function afterRender(){
   restaurarFormulario();
   document.querySelectorAll("[data-qr]").forEach(function(el){ drawQR(el, el.getAttribute("data-qr")); });
@@ -2556,37 +2616,48 @@ function viasCupomAtual(){ return Number(state.config.viasCupom)===2?2:1; }
 function cupomHtml(t,via,vias,teste){
   var e=eventById(t.eventoId), b=batchById(t.loteId), cfg=state.config;
   var cortesia=isCortesia(t);
-  function row(k,v){ return '<div class="c-row"><span class="k">'+k+'</span><span class="v">'+v+'</span></div>'; }
+  var tipoTxt=teste?"Cupom de teste":(cortesia?"Cortesia"
+    :tipoLabel(t.tipo)+(t.tipo==="casal"?" · 2 pessoas":""));
+  var quando=(e?fmtDT(e.inicio):esc(t.quando||"—"))
+    +(((e&&e.local)||t.local)?" · "+esc(e?e.local:t.local):"");
+  var detalhes=[b&&b.nome?esc(b.nome):"",
+    cortesia?"R$ 0,00":money(t.valor),
+    cortesia?"":esc(pagLabel(t.pagamento)||t.pagamento||"")]
+    .filter(Boolean).join(" · ");
+  var vendedor=t.vendedorNome
+    ?(cortesia?"Emitida por ":"Vendedor: ")+esc(t.vendedorNome):"";
+  var cpfLinha=(!isAvulso(t)&&digits(t.cpf).length===11)
+    ?"CPF "+esc(maskCpfDisplay(t.cpf)):"";
+  var tem6=codigo6Valido(t.codigo6);
   return '<div class="cupom">'+
-    '<div class="c-bilheteria c-center">'+esc(cfg.nome)+'</div>'+
-    (cfg.whatsappOficial?'<div class="c-sub c-center">WhatsApp '+esc(cfg.whatsappOficial)+'</div>':"")+
-    (teste?'<div class="c-tipo">Cupom de teste<br><span style="font-size:.62em">Não vale como ingresso</span></div>'
-      :'<div class="c-tipo">'+(cortesia?"Cortesia":"Ingresso "+tipoLabel(t.tipo))+
-        (t.tipo==="casal"?'<br><span style="font-size:.62em">Vale para 2 pessoas</span>':"")+'</div>')+
+    '<div class="c-top"><span class="c-bilheteria">'+esc(cfg.nome)+'</span>'+
+      '<span class="c-tipo">'+tipoTxt+'</span></div>'+
     '<div class="c-evento">'+esc(e?e.nome:(t.eventoNome||"Evento"))+'</div>'+
-    '<div class="c-quando">'+(e?fmtDT(e.inicio):esc(t.quando||"—"))+'</div>'+
-    ((e&&e.local)||t.local?'<div class="c-center" style="font-weight:600">'+esc(e?e.local:t.local)+'</div>':"")+
-    '<div class="c-sep"></div>'+
-    '<div class="c-codigo-lbl">'+(isAvulso(t)?"Venda avulsa":(cortesia?"Convidado":"Comprador"))+'</div>'+
-    '<div class="c-comprador">'+esc(t.comprador)+'</div>'+
-    (!isAvulso(t)&&digits(t.cpf).length===11?row("CPF",esc(maskCpfDisplay(t.cpf))):"")+
-    row("Lote",esc(b?b.nome:"—"))+
-    row("Valor",cortesia?"R$ 0,00 (cortesia)":money(t.valor))+
-    row("Pagamento",cortesia?"Cortesia":(pagLabel(t.pagamento)||esc(t.pagamento)))+
-    row(cortesia?"Emitida por":"Vendedor",esc(t.vendedorNome))+
-    row("Venda",fmtDT(new Date(t.criadoEm).toISOString()))+
-    '<div class="c-sep"></div>'+
-    (codigo6Valido(t.codigo6)
-      ? '<div class="c-codigo-lbl">Código de 6 dígitos</div>'+
-        '<div class="c-codigo c-codigo6">'+esc(t.codigo6)+'</div>'+
-        '<div class="c-center" style="font-weight:600">Digitar na portaria se o QR falhar · '+esc(t.codigo)+'</div>'
-      : '<div class="c-codigo-lbl">Código do ingresso</div>'+
-        '<div class="c-codigo">'+esc(t.codigo)+'</div>')+
-    '<div class="c-qr" data-qr-print="'+esc(teste?"BILHETERIAVIP:TESTE":qrContent(t))+'"></div>'+
-    '<div class="c-center" style="font-weight:700">Apresente este QR Code na portaria</div>'+
+    '<div class="c-quando">'+quando+'</div>'+
+    '<div class="c-main">'+
+      '<div class="c-qr" data-qr-print="'+esc(teste?"BILHETERIAVIP:TESTE":qrContent(t))+'"></div>'+
+      '<div class="c-dados">'+
+        '<div class="c-comprador">'+esc(isAvulso(t)?"Venda avulsa":t.comprador)+'</div>'+
+        (detalhes?'<div class="c-linha">'+detalhes+'</div>':"")+
+        (vendedor?'<div class="c-linha suave">'+vendedor+'</div>':"")+
+        (cpfLinha?'<div class="c-linha suave">'+cpfLinha+'</div>':"")+
+        (teste?'<div class="c-linha suave">Não vale como ingresso</div>':"")+
+      '</div>'+
+    '</div>'+
+    '<div class="c-codigos">'+
+      (tem6
+        ?'<div><div class="c-codigo-lbl">Código de 6 dígitos</div>'+
+           '<div class="c-codigo6">'+esc(t.codigo6)+'</div></div>'+
+         '<div class="c-bv"><div class="c-codigo-lbl">Código</div>'+
+           '<div class="num">'+esc(t.codigo)+'</div></div>'
+        :'<div><div class="c-codigo-lbl">Código do ingresso</div>'+
+           '<div class="c-codigo6" style="font-size:17pt;letter-spacing:.05em">'+esc(t.codigo)+'</div></div>'+
+         '<div class="c-bv"><div class="c-codigo-lbl">Portaria</div>'+
+           '<div class="num" style="font-size:10pt">Apresente o QR</div></div>')+
+    '</div>'+
     ((cfg.rodapeCupom||"").trim()?'<div class="c-rodape">'+esc(cfg.rodapeCupom.trim())+'</div>':"")+
-    (vias>1?'<div class="c-via">Via '+via+' de '+vias+'</div>':"")+
-    '<div class="c-corte">corte aqui</div>'+
+    (vias>1?'<div class="c-rodape">Via '+via+' de '+vias+'</div>':"")+
+    '<div class="c-corte"></div>'+
   '</div>';
 }
 function renderPrintCupons(htmlCupons,papel){
@@ -3533,7 +3604,6 @@ function exportCSV(){
 <script>
 "use strict";
 /* ============ Configurações ============ */
-var ACCENTS=["#f26a0a","#8a5a12","#6d28d9","#b3261e","#177245","#1d4ed8","#be185d"];
 function switchRow(id,label,desc,checked){
   return '<div class="switch-row"><div><b>'+label+'</b>'+(desc?'<div class="small muted">'+desc+'</div>':"")+'</div>'+
     '<input type="checkbox" id="'+id+'"'+(checked?" checked":"")+'></div>';
@@ -3620,12 +3690,13 @@ function viewConfig(){
     '<span class="small muted">Testa a impressora com os valores desta tela, sem precisar vender. Depois de ajustar, toque em <b>Salvar configurações</b> no fim da página.</span></div></div>'+
 
     '<div class="card section"><h3>Aparência</h3>'+
-    '<div class="grid2"><div class="field"><label>Tema</label><select id="cfg-tema" aria-label="Tema">'+
-      '<option value="claro"'+(c.tema!=="escuro"?" selected":"")+'>Claro (padrão)</option>'+
-      '<option value="escuro"'+(c.tema==="escuro"?" selected":"")+'>Escuro</option></select></div>'+
-    '<div class="field"><label>Cor principal</label><div class="row">'+
-      ACCENTS.map(function(col){return '<button type="button" class="swatch'+(c.corPrincipal===col?" sel":"")+'" style="background:'+col+'" aria-label="Cor '+col+'" onclick="pickAccent('+jsArg(col)+',this)"></button>';}).join("")+
-      '<input type="hidden" id="cfg-cor" value="'+esc(c.corPrincipal)+'"></div></div></div></div>'+
+    '<p class="small muted" style="margin-bottom:12px">Tema corporativo da ProTech: <b>claro</b> cinza clarinho ou <b>escuro</b> grafite, com laranja nos destaques. No <b>automático</b>, segue o modo noturno do aparelho. A escolha vale só neste navegador e aplica na hora — se editou outros campos desta tela, salve antes de trocar.</p>'+
+    '<div class="tema-opcoes" role="group" aria-label="Tema">'+
+    [["claro","Claro"],["escuro","Escuro"],["automatico","Automático"]].map(function(op){
+      var sel=temaEscolhido()===op[0];
+      return '<button type="button" class="btn'+(sel?" primary":"")+'" aria-pressed="'+sel+'" onclick="definirTema('+jsArg(op[0])+')">'+op[1]+'</button>';
+    }).join("")+
+    '</div></div>'+
 
     '<div class="card section" id="cfg-banco"><h3>Banco de dados — Firestore (principal)</h3>'+
     (function(){ var cs=connState();
@@ -3658,7 +3729,7 @@ function viewConfig(){
     '<div class="field" style="margin-top:14px"><label>Regras de segurança completas — versão nova (cole em Firestore → Regras → Publicar)</label>'+
     '<textarea id="cfg-rules" rows="12" readonly>'+esc(firestoreRules())+'</textarea></div>'+
     '<p class="small muted"><b>Importante — regras novas:</b> recopie e publique uma vez no projeto <b>'+esc(firebaseProjectId())+'</b>. Elas fecham a leitura das <b>configurações</b> (só perfil ativo — conta sem perfil não lê mais chave Pix/EmailJS), conferem <b>preço do lote, comissão, tipo/pagamento e baixa de estoque</b> de cada venda no banco, travam <b>promoção de perfil</b> por quem só gerencia usuários e validam os campos de cada coleção. O administrador continua conseguindo concluir o próprio cadastro e migrar os dados deste aparelho.</p></div>'+
-    '<div class="card section"><h3>Segurança e backup (versão 2.14)</h3>'+
+    '<div class="card section"><h3>Segurança e backup (versão 2.16)</h3>'+
     '<p class="small muted" style="line-height:1.65"><b>Backup agora:</b> baixe uma cópia dos dados deste aparelho (sem senhas). O arquivo contém dados pessoais (CPF, WhatsApp) — guarde em local seguro e não compartilhe.<br>'+
     '<b>No console do Firebase (uma vez, pelo administrador):</b> Authentication só com E-mail/senha, domínios autorizados só os usados, política de senha forte e contas antigas/órfãs removidas; alertas de cota/orçamento do projeto; backup automático/exportação agendada do Firestore conforme o plano; App Check registrado sem fiscalização até testar. No GitHub, ative a verificação em duas etapas (2FA).<br>'+
     '<b>Pix:</b> confira o comprovante do comprador antes de enviar/entregar o ingresso — o sistema gera o QR Pix, mas a confirmação do pagamento continua manual.</p>'+
@@ -3673,7 +3744,7 @@ function exportBackup(){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.14",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.16",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
@@ -3685,11 +3756,6 @@ function exportBackup(){
   a.download="bilheteria-vip-backup.json"; a.click();
   setTimeout(function(){URL.revokeObjectURL(a.href);},2000);
   toast("Backup baixado. Guarde em local seguro: ele contém dados pessoais dos clientes.");
-}
-function pickAccent(col,btn){
-  $("cfg-cor").value=col;
-  document.querySelectorAll(".swatch").forEach(function(s){s.classList.remove("sel");});
-  btn.classList.add("sel");
 }
 function saveConfig(){
   if(!can("configuracoes")) return toast("Você não tem a permissão Configurações.","err");
@@ -3765,8 +3831,10 @@ function saveConfig(){
     if($("cfg-vias")) c.viasCupom=Number($("cfg-vias").value)===2?2:1;
     if($("cfg-imprimir-auto")) c.imprimirAutoBalcao=$("cfg-imprimir-auto").checked;
     if($("cfg-rodape")) c.rodapeCupom=campo("cfg-rodape",300,"Rodapé do cupom").trim();
-    c.tema=$("cfg-tema").value==="escuro"?"escuro":"claro";
-    c.corPrincipal=/^#[0-9A-Fa-f]{6}$/.test($("cfg-cor").value)?$("cfg-cor").value:"#f26a0a";
+    /* Tema e cor do documento ficam como estavam: a escolha
+       Claro/Escuro/Automático é só deste navegador. */
+    c.tema=c.tema==="escuro"?"escuro":"claro";
+    c.corPrincipal=/^#[0-9A-Fa-f]{6}$/.test(c.corPrincipal||"")?c.corPrincipal:"#f26a0a";
     if($("cfg-appcheck")) c.appCheckSiteKey=campo("cfg-appcheck",500,"Chave do App Check").trim();
     if(novoFirebase) c.firebaseConfig=novoFirebase;
     c.firebaseAtivo=$("cfg-firebase-ativo").checked;
