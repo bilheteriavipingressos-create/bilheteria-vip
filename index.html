@@ -1480,7 +1480,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.25</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.26</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -5815,55 +5815,85 @@ function doSellFirestoreInterno(ev,batch,d){
      em tempo real) e as regras conferem de novo no servidor. */
   if(ev.status!=="abertas")
     return falha("As vendas deste evento não estão abertas. Atualize a tela e confira o evento.");
+  /* Commit em blocos de ate 2 ingressos (2.26, igual ao app
+     2.31): cada ingresso avalia ~8 acessos get/getAfter nas
+     regras (vendaOk 6 + reserva 2) e o teto multi-documento e
+     20 por requisicao; qtd 3+ num commit unico recusava, e
+     qtd 4+ recusava ate o fallback sem codigo6. Cada bloco
+     leva seu incremento de lote (delta = ingressos do bloco).
+     Fallback/colisao so nos restantes; bloco ja gravado nao
+     volta atras (venda parcial avisada no fim). */
+  var restantes=tickets.slice(), gravados=[], semCodigo6Ids={};
   function tentativaVenda(n){
-    /* Commit em lote com incremento, sem leitura de transacao
-       (2.23): tx.get(lote)+tx.get(reserva) avaliavam regras de
-       leitura dentro da mesma requisicao e o caminho
-       pago+comissao estourava o limite de avaliacao (cortesia
-       gerava, pago com comissao recusava etapa 1). Preco/estoque/
-       lote ativo ja conferidos no servidor em
-       prepararVendaServidor; as regras conferem de novo preco,
-       comissao, delta e teto no estado final. Reserva conferida
-       em leitura separada antes do commit. */
-    var comCodigo6=semCodigo6?[]:tickets.filter(function(t){return codigo6Valido(t.codigo6);});
+    if(!restantes.length) return Promise.resolve();
+    var bloco=restantes.slice(0,2);
+    var gravouBloco=false;
+    var comCodigo6=bloco.filter(function(t){
+      return !semCodigo6Ids[t.id]&&codigo6Valido(t.codigo6); });
     return Promise.all(comCodigo6.map(function(t){
       return fbDb.collection("codigos6").doc(reservaCodigo6Id(t)).get();
     })).then(function(reservas){
       if(reservas.some(function(r){return r.exists;}))
         throw new Error("CODIGO6_COLISAO");
       var loteCommit=fbDb.batch(), upd={};
-      upd["vendidos_"+tipo]=firebase.firestore.FieldValue.increment(d.qtd);
+      upd["vendidos_"+tipo]=firebase.firestore.FieldValue.increment(bloco.length);
       loteCommit.update(loteRef,upd);
-      tickets.forEach(function(t){
-        var data=ingressoDocLimpo(semCodigo6?Object.assign({},t,{codigo6:""}):t);
-        if(semCodigo6) delete data.codigo6;
+      bloco.forEach(function(t){
+        var sem6=!!semCodigo6Ids[t.id];
+        var data=ingressoDocLimpo(sem6?Object.assign({},t,{codigo6:""}):t);
+        if(sem6) delete data.codigo6;
         loteCommit.set(fbDb.collection("ingressos").doc(t.id),data);
         /* Publico fora do commit (3.0): ingresso virtual depois. */
-        if(!semCodigo6&&codigo6Valido(t.codigo6))
+        if(!sem6&&codigo6Valido(t.codigo6))
           loteCommit.set(fbDb.collection("codigos6").doc(reservaCodigo6Id(t)),reservaCodigo6Doc(t));
       });
       return loteCommit.commit();
-    }).catch(function(e){
+    }).then(function(){ gravouBloco=true; }).catch(function(e){
       if(e&&e.message==="CODIGO6_COLISAO"&&n<5){
         var evitar=[];
-        tickets.forEach(function(t){
-          if(codigo6Valido(t.codigo6)){ t.codigo6=genCode6(ev.id,evitar); evitar.push(t.codigo6); }
+        restantes.forEach(function(t){
+          if(!semCodigo6Ids[t.id]&&codigo6Valido(t.codigo6)){
+            t.codigo6=genCode6(ev.id,evitar); evitar.push(t.codigo6);
+          }
         });
         return tentativaVenda(n+1);
       }
-      if(e&&/permission-denied/i.test(e.code||"")&&etapa<1){
+      if(e&&/permission-denied/i.test(e.code||"")&&etapa<1
+          &&restantes.some(function(t){return codigo6Valido(t.codigo6);})){
         etapa++; semCodigo6=true;
+        restantes.forEach(function(t){ semCodigo6Ids[t.id]=true; });
         return tentativaVenda(n+1);
       }
       throw e;
+    }).then(function(){
+      /* Se o fallback/colisao ja regravou os restantes, nao
+         duplica o bloco nem avanca de novo. */
+      if(!gravouBloco) return;
+      gravados=gravados.concat(bloco);
+      restantes=restantes.slice(bloco.length);
+      return tentativaVenda(n);
     });
   }
-  tentativaVenda(0).then(function(){
-    if(semCodigo6) tickets.forEach(function(t){ delete t.codigo6; });
-    /* Ingresso virtual em gravacao separada (ver transacao). */
-    tickets.forEach(function(t){
-      fbDb.collection("ingressosPublicos").doc(t.token).set(publicDoc(t))
-        .catch(function(){ toast("Venda feita, mas o ingresso virtual público não foi criado no banco. O QR/código da portaria funciona; o administrador regulariza o público ao abrir o sistema.","err"); });
+  function finalizarVenda(feitos,parcialErro){
+    feitos.forEach(function(t){ if(semCodigo6Ids[t.id]) delete t.codigo6; });
+    var qtdFeita=feitos.length;
+    var valorFeito=round2(precoUnit*qtdFeita);
+    /* Ingresso virtual em blocos de 5, gravacao separada. */
+    var pubFalhou=false, cadeiaPub=Promise.resolve();
+    for(var iPub=0;iPub<feitos.length;iPub+=5){
+      (function(parte){
+        cadeiaPub=cadeiaPub.then(function(){
+          var lotePub=fbDb.batch();
+          parte.forEach(function(t){
+            lotePub.set(fbDb.collection("ingressosPublicos").doc(t.token),publicDoc(t));
+          });
+          return lotePub.commit();
+        });
+      })(feitos.slice(iPub,iPub+5));
+    }
+    cadeiaPub.catch(function(){
+      if(!pubFalhou){ pubFalhou=true;
+        toast("Venda feita, mas o ingresso virtual público não foi criado no banco. O QR/código da portaria funciona; o administrador regulariza o público ao abrir o sistema.","err"); }
     });
     ui.sellDraft=null; ui.sellClientId=""; ui.sellDraftLimpar=true;
     /* Cliente entra/atualiza SO depois do commit da venda. */
@@ -5883,23 +5913,23 @@ function doSellFirestoreInterno(ev,batch,d){
       }
     }
     /* Listener pode ja ter entregue estes ingressos: nao duplica. */
-    tickets.forEach(function(t){
+    feitos.forEach(function(t){
       if(!state.tickets.some(function(x){return x.id===t.id;})) state.tickets.push(t);
     });
     var loteLocal=batchById(batch.id);
     if(loteLocal&&(Number(loteLocal["vendidos_"+tipo])||0)===vendidosAntes)
-      loteLocal["vendidos_"+tipo]=vendidosAntes+d.qtd;
-    ui.lastGenerated=tickets.map(function(t){return t.id;});
-    ui.lastPix=d.pag==="pix"?montarPixVenda(ev,tipo,d.qtd,d.valorTotal,tickets.map(function(t){return t.codigo;}),avulsa?(telefoneValido(d.wa)?d.wa:""):d.wa):null;
-    var commTotal=round2(tickets.reduce(function(soma,t){return soma+(Number(t.comissaoValor)||0);},0));
+      loteLocal["vendidos_"+tipo]=vendidosAntes+qtdFeita;
+    ui.lastGenerated=feitos.map(function(t){return t.id;});
+    ui.lastPix=d.pag==="pix"?montarPixVenda(ev,tipo,qtdFeita,valorFeito,feitos.map(function(t){return t.codigo;}),avulsa?(telefoneValido(d.wa)?d.wa:""):d.wa):null;
+    var commTotal=round2(feitos.reduce(function(soma,t){return soma+(Number(t.comissaoValor)||0);},0));
     if(avulsa&&tipo==="cortesia")
-      audit("Emitiu cortesia avulsa",d.qtd+"x Cortesia — Venda avulsa ("+ev.nome+", lote "+batch.nome+", emitida pelo administrador "+me().nome+")");
+      audit("Emitiu cortesia avulsa",qtdFeita+"x Cortesia — Venda avulsa ("+ev.nome+", lote "+batch.nome+", emitida pelo administrador "+me().nome+")");
     else if(avulsa)
-      audit("Gerou ingresso avulso",d.qtd+"x "+TYPE_LABEL[tipo]+" — Venda avulsa ("+ev.nome+", lote "+batch.nome+", "+pagLabel(d.pag)+", "+money(d.valorTotal)+(commTotal>0?", comissão "+money(commTotal):"")+")");
+      audit("Gerou ingresso avulso",qtdFeita+"x "+TYPE_LABEL[tipo]+" — Venda avulsa ("+ev.nome+", lote "+batch.nome+", "+pagLabel(d.pag)+", "+money(valorFeito)+(commTotal>0?", comissão "+money(commTotal):"")+")");
     else if(tipo==="cortesia")
-      audit("Emitiu cortesia",d.qtd+"x Cortesia para "+d.nome+" ("+ev.nome+", lote "+batch.nome+", emitida pelo administrador "+me().nome+")");
+      audit("Emitiu cortesia",qtdFeita+"x Cortesia para "+d.nome+" ("+ev.nome+", lote "+batch.nome+", emitida pelo administrador "+me().nome+")");
     else
-      audit("Gerou ingresso",d.qtd+"x "+TYPE_LABEL[tipo]+" para "+d.nome+" ("+ev.nome+", "+pagLabel(d.pag)+", "+money(d.valorTotal)+(commTotal>0?", comissão "+money(commTotal):"")+")");
+      audit("Gerou ingresso",qtdFeita+"x "+TYPE_LABEL[tipo]+" para "+d.nome+" ("+ev.nome+", "+pagLabel(d.pag)+", "+money(valorFeito)+(commTotal>0?", comissão "+money(commTotal):"")+")");
     save(); render(); ui.sellDraftLimpar=false;
     setTimeout(function(){ liberaBusy("venda"); },700);
     if(semCodigo6) toast("Venda feita sem o código de 6 dígitos: publique as regras novas do banco e abra o sistema como administrador para o ingresso ganhar o número.","err");
@@ -5907,19 +5937,23 @@ function doSellFirestoreInterno(ev,batch,d){
     if(!avulsa&&!can("clientes")) toast("Venda sem cadastro de cliente: seu usuário não tem a permissão Clientes.","err");
     toast(avulsa
       ? (tipo==="cortesia"
-        ? d.qtd+" cortesia(s) avulsa(s) emitida(s) no Firestore!"+(telefoneValido(d.wa)?" Envie pelo WhatsApp abaixo.":" Imprima o cupom ou mostre o QR Code agora.")
-        : d.qtd+" ingresso(s) avulso(s) gerado(s) no Firestore!"+(d.pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar na hora.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+(telefoneValido(d.wa)?" Envie pelo WhatsApp abaixo.":" Imprima o cupom ou mostre o QR Code ao cliente agora."))
+        ? qtdFeita+" cortesia(s) avulsa(s) emitida(s) no Firestore!"+(telefoneValido(d.wa)?" Envie pelo WhatsApp abaixo.":" Imprima o cupom ou mostre o QR Code agora.")
+        : qtdFeita+" ingresso(s) avulso(s) gerado(s) no Firestore!"+(d.pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar na hora.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+(telefoneValido(d.wa)?" Envie pelo WhatsApp abaixo.":" Imprima o cupom ou mostre o QR Code ao cliente agora."))
       : (tipo==="cortesia"
-        ? d.qtd+" cortesia(s) emitida(s) no Firestore! Imprima o cupom ou envie pelo seu WhatsApp e/ou e-mail abaixo."
-        : d.qtd+" ingresso(s) gerado(s) no Firestore!"+(d.pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+" Imprima o cupom ou envie pelo WhatsApp e/ou e-mail abaixo."));
+        ? qtdFeita+" cortesia(s) emitida(s) no Firestore! Imprima o cupom ou envie pelo seu WhatsApp e/ou e-mail abaixo."
+        : qtdFeita+" ingresso(s) gerado(s) no Firestore!"+(d.pag==="pix"?" QR Code Pix gerado abaixo para o comprador pagar.":"")+(commTotal>0?" Sua comissão: "+money(commTotal)+".":"")+" Imprima o cupom ou envie pelo WhatsApp e/ou e-mail abaixo."));
     scrollAposVenda();
     maybeAutoPrint(ui.lastGenerated.slice());
+    if(parcialErro)
+      toast("Venda parcial: "+qtdFeita+" de "+d.qtd+" ingressos gerados; os demais recusaram (etapa "+etapa
+        +(semCodigo6?", sem código de 6 dígitos":"")+"): "+fsErr(parcialErro)
+        +". Toque em Atualizar e gere só os que faltam.","fixo");
+  }
+  tentativaVenda(0).then(function(){
+    finalizarVenda(gravados,null);
   }).catch(function(e){
+    if(gravados.length){ finalizarVenda(gravados,e); return; }
     liberaBusy("venda");
-    /* Etapa do fallback que recusou: completo/sem codigo6/sem
-       publico/sem ambos. Se a etapa final (so lote+ingresso)
-       recusar, a causa esta no lote ou no ingresso, nao no
-       codigo de 6 digitos nem no ingresso publico. */
     toast("Venda não concluída (etapa "+etapa
       +(semCodigo6?", sem código de 6 dígitos":"")
       +(semPublico?", sem ingresso público":"")+"): "+fsErr(e),"fixo");
