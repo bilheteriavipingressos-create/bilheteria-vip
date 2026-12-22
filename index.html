@@ -1480,7 +1480,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.23</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.24</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -4676,7 +4676,7 @@ function eventoDoc(e){
    completo apaga campo extra que ficou no banco). Contador
    presente e preservado (mesmo como texto); faltante vira a
    contagem de ingressos nao cancelados do lote/tipo. */
-function loteDoc(b,comVendidos){
+function loteDoc(b,comVendidos,recalcularVendidos){
   var nome=String(b.nome==null?"":b.nome).trim().slice(0,120);
   var d={eventoId:String(b.eventoId||""),nome:nome||"Lote",
     ativo:booleanoFlexivel(b.ativo,true)};
@@ -4684,11 +4684,30 @@ function loteDoc(b,comVendidos){
     d["preco_"+tp]=tp==="cortesia"?0:round2(clampNumero(b["preco_"+tp],0,100000));
     d["qtd_"+tp]=clampInteiro(b["qtd_"+tp],0,100000);
     if(comVendidos)
-      d["vendidos_"+tp]=b["vendidos_"+tp]==null
+      /* Recalcular (so com ingressos do servidor carregados):
+         contador presente mas divergente dos ingressos nao
+         cancelados do lote/tipo e regularizado para a contagem
+         real, sem apagar ingresso nenhum. Sem recalcular,
+         contador presente e preservado e faltante vira a
+         contagem, como antes. */
+      d["vendidos_"+tp]=(recalcularVendidos||b["vendidos_"+tp]==null)
         ? clampInteiro(soldCount(b.id,tp),0,100000)
         : clampInteiro(b["vendidos_"+tp],0,100000);
   });
   return d;
+}
+/* Contador do lote divergente dos ingressos reais (ex.: vendidos
+   no teto da quantidade sem ingresso correspondente): a venda
+   daquele tipo recusa no deltaContador das regras (novo<=qtd),
+   mesmo com restantes na tela, enquanto outro tipo com contador
+   abaixo do teto gera. So da para afirmar com os ingressos do
+   servidor carregados; sem eles, nao recalcula nada. */
+function loteVendidosDivergem(b){
+  if(!b||typeof b!=="object"||!ingressosServidorOk) return false;
+  return ALL_TYPES.some(function(tp){
+    return b["vendidos_"+tp]!=null
+      && clampInteiro(b["vendidos_"+tp],0,100000)!==soldCount(b.id,tp);
+  });
 }
 function clienteDoc(c){
   normalizeClient(c);
@@ -5053,8 +5072,19 @@ function repararLotesLegadosAdmin(){
   /* So com a copia crua vinda do servidor (a tela ja normaliza e
      esconderia o defeito); sem ela, espera o proximo aviso. */
   if(!lotesRawServidor) return;
-  var sujos=lotesRawServidor.filter(loteSujo);
-  if(!sujos.length){ reparoLotesSessao=true; return; }
+  var ouveIngressos=can("verTodasVendas")||can("checkin")
+    ||can("buscarIngresso")||can("comissoes");
+  /* Lote sujo OU contador divergente dos ingressos reais: os dois
+     recusam a venda daquele tipo no banco. Divergencia so da
+     para afirmar com os ingressos do servidor carregados. */
+  var sujos=lotesRawServidor.filter(function(b){
+    return loteSujo(b)||loteVendidosDivergem(b); });
+  if(!sujos.length){
+    /* Sem ingressos ainda nao da para descartar divergencia:
+       espera o listener de ingressos chamar de novo. */
+    if(ouveIngressos&&!ingressosServidorOk) return;
+    reparoLotesSessao=true; return;
+  }
   var reparaveis=sujos.filter(function(b){
     return typeof b.eventoId==="string"
       &&/^[A-Za-z0-9_-]{1,80}$/.test(b.eventoId); });
@@ -5062,8 +5092,6 @@ function repararLotesLegadosAdmin(){
      servidor antes de gravar (sem marcar a sessao como feita). */
   var precisaIngressos=reparaveis.some(function(b){
     return ALL_TYPES.some(function(tp){ return b["vendidos_"+tp]==null; }); });
-  var ouveIngressos=can("verTodasVendas")||can("checkin")
-    ||can("buscarIngresso")||can("comissoes");
   if(precisaIngressos&&ouveIngressos&&!ingressosServidorOk) return;
   /* Uma vez por sessao, mesmo se falhar: nada de loop de escrita a
      cada aviso do listener. Recarregar a pagina tenta de novo. */
@@ -5085,11 +5113,11 @@ function repararLotesLegadosAdmin(){
       return tx.get(ref).then(function(snap){
         if(!snap.exists) return false;
         var atual=snap.data(); atual.id=snap.id;
-        if(!loteSujo(atual)) return false;
+        if(!loteSujo(atual)&&!loteVendidosDivergem(atual)) return false;
         if(typeof atual.eventoId!=="string"
           ||!/^[A-Za-z0-9_-]{1,80}$/.test(atual.eventoId))
           throw new Error("LOTE_EVENTO_INVALIDO");
-        tx.set(ref,loteDoc(atual,true));
+        tx.set(ref,loteDoc(atual,true,ingressosServidorOk));
         return true;
       });
     }).then(function(fez){ if(fez) feitos++; })
@@ -5649,9 +5677,22 @@ function syncNow(){
    as regras conferem tipos exatos e recusavam a venda inteira sem
    dizer o campo. Administrador regrava o lote limpo antes; vendedor
    recebe aviso claro para chamar o administrador. */
-function prepararVendaServidor(ev,batch){
+function prepararVendaServidor(ev,batch,tipo,qtdVenda){
   var evRef=fbDb.collection("eventos").doc(ev.id);
   var loteRef=fbDb.collection("lotes").doc(batch.id);
+  /* Estoque conferido no SERVIDOR, por tipo: contador no teto da
+     quantidade recusa o commit nas regras (deltaContador
+     novo<=qtd) com erro generico de etapa, mesmo com restantes
+     na tela. Aqui o motivo sai claro, com os numeros do banco,
+     e nada e vendido alem do lote. */
+  function conferirEstoqueServidor(lote){
+    if(!tipo||!(qtdVenda>0)) return lote;
+    var vendidos=clampInteiro(lote["vendidos_"+tipo],0,100000);
+    var qtdLote=clampInteiro(lote["qtd_"+tipo],0,100000);
+    if(vendidos+qtdVenda>qtdLote)
+      throw new Error("Ingressos "+TYPE_LABEL[tipo]+" esgotados neste lote no banco: vendidos "+vendidos+" de "+qtdLote+" (restam "+Math.max(0,qtdLote-vendidos)+"). Se o contador estiver errado, o administrador regulariza ao abrir o sistema; para vender mais, aumente a quantidade "+TYPE_LABEL[tipo]+" do lote em Eventos. Nada foi vendido.");
+    return lote;
+  }
   return Promise.all([
     evRef.get({source:"server"}), loteRef.get({source:"server"})
   ]).then(function(snaps){
@@ -5664,10 +5705,11 @@ function prepararVendaServidor(ev,batch){
     var raw=snaps[1].data(); raw.id=batch.id;
     if(raw.eventoId!==ev.id)
       throw new Error("Este lote não pertence ao evento escolhido no banco. Atualize a tela e escolha o lote de novo.");
-    if(!loteSujo(raw)){
+    var divergem=loteVendidosDivergem(raw);
+    if(!loteSujo(raw)&&!(divergem&&isAdmin())){
       if(raw.ativo!==true)
         throw new Error("Este lote não está ativo no banco. Atualize a tela e escolha outro lote.");
-      return raw;
+      return conferirEstoqueServidor(raw);
     }
     if(!isAdmin())
       throw new Error("Este lote está com cadastro antigo no banco e precisa ser regularizado pelo administrador: peça para ele abrir o aplicativo ou o site como administrador e tocar em Atualizar. Depois tente a venda de novo.");
@@ -5683,7 +5725,8 @@ function prepararVendaServidor(ev,batch){
       return tx.get(loteRef).then(function(snap){
         if(!snap.exists) throw new Error("Este lote não existe mais no banco. Atualize a tela e escolha o lote de novo.");
         var atual=snap.data(); atual.id=batch.id;
-        if(loteSujo(atual)) tx.set(loteRef,loteDoc(atual,true));
+        if(loteSujo(atual)||loteVendidosDivergem(atual))
+          tx.set(loteRef,loteDoc(atual,true,ingressosServidorOk));
         return atual;
       });
     }).then(function(){
@@ -5702,12 +5745,12 @@ function prepararVendaServidor(ev,batch){
         local["qtd_"+tp]=limpo["qtd_"+tp];
         local["vendidos_"+tp]=limpo["vendidos_"+tp];
       });
-      return limpo;
+      return conferirEstoqueServidor(limpo);
     });
   });
 }
 function doSellFirestore(ev,batch,d){
-  prepararVendaServidor(ev,batch).then(function(loteServidor){
+  prepararVendaServidor(ev,batch,ui.sellType,d.qtd).then(function(loteServidor){
     var precoServidor=ui.sellType==="cortesia"?0
       :round2(numeroFlexivel(loteServidor["preco_"+ui.sellType]));
     var precoVenda=d.qtd?round2(d.valorTotal/d.qtd):0;
