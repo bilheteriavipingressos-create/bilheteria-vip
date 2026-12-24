@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
-<meta name="bilheteria-version" content="2.17" />
+<meta name="bilheteria-version" content="2.45" />
 <meta name="referrer" content="no-referrer" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://unpkg.com https://www.gstatic.com https://www.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.emailjs.com https://www.google.com https://recaptcha.google.com; frame-src https://www.google.com https://recaptcha.google.com; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'" />
 <link rel="icon" href="data:," />
@@ -12,12 +12,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check-compat.js"></script>
+<!-- 2.45: QR, scanner e Firebase carregam sob demanda (sem travar a
+     primeira tela). URLs e versoes sao as mesmas de antes. -->
 <style>
 /* Tema corporativo ProTech 3.12: claro cinza clarinho/cards brancos/
    grafite, escuro grafite, laranja #F26A0A so nos destaques.
@@ -669,7 +665,7 @@ var ui = {view:"painel", menuOpen:false, menuCollapsed:false, sellType:"masculin
   ticketSearch:"", ticketEvent:"", ticketStatus:"", ticketLimit:30, portariaEventId:"", lastGenerated:[],
   editingUserId:"", editingEventId:"", checkResult:null, pendingCasal:null, scannerOn:false,
   commSellerId:"", commInicio:"", commFim:"", commStatus:"",
-  clientSearch:"", clientDivulgFilter:"", editingClientId:"", divulgEventId:"", sellClientId:"",
+  clientSearch:"", clientDivulgFilter:"", clientLimit:30, editingClientId:"", divulgEventId:"", sellClientId:"",
   firebaseStatus:null, adminExists:false, probingFirebase:false, activatingFirestore:false,
   sellDraft:null, sellAvulsa:false, migrationErrors:null, lastSyncErrorAt:0, lastPix:null,
   busy:{}, exclusoesPendentes:{}, configServidorConfirmada:false, configSyncPendente:false,
@@ -880,13 +876,130 @@ function escopoArquivo(escopo){
   return slug||"evento";
 }
 
-function save(sync){
-  state.updatedAt = Date.now();
+/* 2.45: gravar o estado inteiro no aparelho a cada snapshot travava
+   a tela em festa. O localStorage agora espera alguns segundos e
+   junta as gravacoes; esconder/fechar a aba (ou sair/recarregar)
+   forca a gravacao na hora. A sincronizacao com o banco (fsDiffSync)
+   continua imediata e le o estado da memoria, nao do localStorage. */
+var saveLocalTimer=null, saveLocalPendente=false;
+function flushSaveLocal(){
+  clearTimeout(saveLocalTimer); saveLocalTimer=null;
+  if(!saveLocalPendente) return;
+  saveLocalPendente=false;
   try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }
   catch(e){ toast("Espaço do aparelho cheio: reduza imagens/logo e tente de novo.","err"); }
+}
+function agendarSaveLocal(){
+  saveLocalPendente=true;
+  clearTimeout(saveLocalTimer);
+  saveLocalTimer=setTimeout(flushSaveLocal,2500);
+}
+document.addEventListener("visibilitychange",function(){
+  if(document.visibilityState==="hidden") flushSaveLocal();
+});
+window.addEventListener("pagehide",flushSaveLocal);
+window.addEventListener("beforeunload",flushSaveLocal);
+function save(sync){
+  state.updatedAt = Date.now();
+  agendarSaveLocal();
   if(sync !== false) fsDiffSync();
 }
 function $(id){ return document.getElementById(id); }
+/* ============ Scripts sob demanda (2.45) ============
+   QR (qrcodejs) so ao gerar/ver/imprimir ingresso e na pagina
+   publica; scanner (html5-qrcode) so ao abrir a camera da
+   portaria; Firebase sem bloquear a primeira tela (a tela abre
+   com o cache local/login e o banco entra em seguida, com fila
+   de espera: quem pede antes espera a mesma promessa).
+   Falha de CDN nao vira tela morta: a promessa rejeita com
+   mensagem clara, o cache da tentativa e limpo e tocar de
+   novo tenta baixar outra vez. */
+var SCRIPTS_SOB_DEMANDA={
+  qr:{url:"https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js",
+    pronto:function(){ return !!window.QRCode; },
+    erro:"Não consegui baixar o gerador de QR Code agora. Confira a internet e toque de novo; o código de 6 dígitos continua valendo."},
+  scanner:{url:"https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js",
+    pronto:function(){ return !!window.Html5Qrcode; },
+    erro:"Não consegui baixar o leitor de QR Code da câmera agora. Confira a internet e toque em Ler QR Code de novo, ou digite o código de 6 dígitos."},
+  firebaseApp:{url:"https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js",
+    pronto:function(){ return !!window.firebase; },
+    erro:"Não consegui baixar a biblioteca do banco de dados (Firebase) agora. Confira a internet e toque de novo."},
+  firebaseFirestore:{url:"https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js",
+    pronto:function(){ return !!(window.firebase&&firebase.firestore); },
+    erro:"Não consegui baixar a biblioteca do banco de dados (Firestore) agora. Confira a internet e toque de novo."},
+  firebaseAuth:{url:"https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js",
+    pronto:function(){ return !!(window.firebase&&firebase.auth); },
+    erro:"Não consegui baixar a biblioteca de login do banco (Firebase Auth) agora. Confira a internet e toque de novo."},
+  firebaseAppCheck:{url:"https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check-compat.js",
+    pronto:function(){ return !!(window.firebase&&firebase.appCheck); },
+    erro:"Não consegui baixar o App Check agora."}
+};
+var scriptsCarregando={};
+function carregarScriptSobDemanda(nome){
+  var def=SCRIPTS_SOB_DEMANDA[nome];
+  if(!def) return Promise.reject(new Error("Script desconhecido: "+nome));
+  if(def.pronto()) return Promise.resolve(true);
+  if(scriptsCarregando[nome]) return scriptsCarregando[nome];
+  var p=new Promise(function(resolve,reject){
+    var s=document.createElement("script");
+    var terminou=false;
+    var timer=setTimeout(function(){
+      if(terminou) return; terminou=true;
+      try{ s.remove(); }catch(e){}
+      reject(new Error(def.erro));
+    },20000);
+    s.src=def.url; s.async=true;
+    s.onload=function(){
+      if(terminou) return; terminou=true; clearTimeout(timer);
+      if(def.pronto()) resolve(true);
+      else reject(new Error(def.erro));
+    };
+    s.onerror=function(){
+      if(terminou) return; terminou=true; clearTimeout(timer);
+      try{ s.remove(); }catch(e){}
+      reject(new Error(def.erro));
+    };
+    document.head.appendChild(s);
+  });
+  scriptsCarregando[nome]=p;
+  /* Falhou: limpa a tentativa para o proximo toque tentar de novo. */
+  p.catch(function(){ if(scriptsCarregando[nome]===p) delete scriptsCarregando[nome]; });
+  return p;
+}
+function garantirQR(){ return carregarScriptSobDemanda("qr"); }
+function garantirScanner(){ return carregarScriptSobDemanda("scanner"); }
+var firebaseCarregando=null, firebaseCargaErro="";
+function firebasePronto(){
+  return !!(window.firebase&&firebase.firestore&&firebase.auth);
+}
+function garantirFirebase(){
+  if(firebasePronto()){
+    if(typeof initFirebase==="function") initFirebase();
+    return Promise.resolve(true);
+  }
+  if(firebaseCarregando) return firebaseCarregando;
+  firebaseCargaErro="";
+  var p=carregarScriptSobDemanda("firebaseApp").then(function(){
+    /* Firestore e Auth em paralelo depois do app; App Check so se
+       o administrador configurou a chave (antes baixava sempre). */
+    var partes=[carregarScriptSobDemanda("firebaseFirestore"),
+      carregarScriptSobDemanda("firebaseAuth")];
+    var acKey=String((state.config&&state.config.appCheckSiteKey)||"").trim();
+    if(acKey) partes.push(carregarScriptSobDemanda("firebaseAppCheck")
+      .catch(function(){ return false; }));
+    return Promise.all(partes);
+  }).then(function(){
+    if(typeof initFirebase==="function"&&!initFirebase())
+      throw new Error("A biblioteca do banco carregou, mas o projeto não inicializou. Confira a internet e toque de novo.");
+    return true;
+  });
+  firebaseCarregando=p;
+  p.catch(function(e){
+    if(firebaseCarregando===p) firebaseCarregando=null;
+    firebaseCargaErro=(e&&e.message)||"Não consegui carregar o banco de dados agora.";
+  });
+  return p;
+}
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
 /* Argumento seguro para onclick="fn(...)": JSON escapado para atributo. */
 function jsArg(v){ return esc(JSON.stringify(String(v==null?"":v))); }
@@ -1252,6 +1365,49 @@ function clientStats(c){
     totalGasto:round2(valid.reduce(function(s2,t){return s2+(Number(t.valor)||0);},0)),
     ultimaCompra:ts.length?ts[0].criadoEm:0};
 }
+/* 2.45: estatistica de TODOS os clientes numa varredura so dos
+   ingressos (indices por id/WhatsApp/e-mail), com a mesma regra de
+   casamento do clientTickets. Antes cada card varria os ingressos
+   inteiros a cada tecla da busca. */
+function estatisticasClientesMapa(clientes,ingressos){
+  var porId={}, porWhats={}, porEmail={}, mapa={};
+  (clientes||[]).forEach(function(c){
+    if(!c||!c.id) return;
+    mapa[c.id]={tickets:[],qtd:0,totalGasto:0,ultimaCompra:0};
+    (porId[c.id]=porId[c.id]||[]).push(c.id);
+    var wa=normWhats(c.whatsapp);
+    if(wa) (porWhats[wa]=porWhats[wa]||[]).push(c.id);
+    var em=String(c.email||"").trim().toLowerCase();
+    if(em) (porEmail[em]=porEmail[em]||[]).push(c.id);
+  });
+  (ingressos||[]).forEach(function(tk){
+    if(!tk||isAvulso(tk)) return;
+    var achados={};
+    [porId[tk.clienteId||tk.cliente_id],
+     porWhats[normWhats(tk.whatsapp)],
+     porEmail[String(tk.email||"").trim().toLowerCase()]].forEach(function(ids){
+      (ids||[]).forEach(function(id){ achados[id]=true; });
+    });
+    Object.keys(achados).forEach(function(id){
+      var st=mapa[id]; if(!st) return;
+      st.tickets.push(tk);
+      if(!tk.cancelado){ st.qtd++; st.totalGasto+=(Number(tk.valor)||0); }
+      if((Number(tk.criadoEm)||0)>(Number(st.ultimaCompra)||0))
+        st.ultimaCompra=tk.criadoEm;
+    });
+  });
+  Object.keys(mapa).forEach(function(id){
+    mapa[id].totalGasto=round2(mapa[id].totalGasto);
+    mapa[id].tickets.sort(function(a,b){return (b.criadoEm||0)-(a.criadoEm||0);});
+  });
+  return mapa;
+}
+function paginarLista(lista,limite){
+  var total=(lista||[]).length;
+  var lim=Math.min(Math.max(30,Number(limite)||30),total);
+  return {pagina:(lista||[]).slice(0,lim),limite:lim,total:total,
+    restantes:total-lim};
+}
 /* Toda venda cadastra/atualiza o comprador na base de clientes (pelo
    WhatsApp, sem duplicar), para divulgação de eventos futuros. */
 function upsertClientFromSale(nome,wa,email,cpf,idPreDefinido){
@@ -1408,7 +1564,8 @@ function commissionPainelHtml(){
     stat(tot.pendente,todas?"A pagar (pendente)":"A receber (pendente)")+
     stat(tot.paga,"Já pago")+stat(tot.gerada,"Comissão gerada")+'</div>'+
     '<p class="small muted" style="margin-top:10px">Mostrando <b>'+esc(rotulo)+'</b>: '+tot.qtd+' ingresso(s) vendido(s) · '+money(tot.vendido)+' em vendas'+(todas?" (todos os vendedores)":" (suas vendas)")+'.'+
-    (historico.pendente!==tot.pendente
+    ((typeof escopoTodosCarregado!=="function"||escopoTodosCarregado())
+        &&historico.pendente!==tot.pendente
       ? " No histórico de todos os eventos (em Relatórios), o pendente é <b>"+money(historico.pendente)+"</b>."
       : "")+
     ' Ingresso cancelado estorna a comissão automaticamente.</p></div>';
@@ -1477,16 +1634,46 @@ function confirmModal(title, body, okLabel, onOk){
     '<button class="btn primary" onclick="var _f=window._confirmOk;window._confirmOk=null;closeModal();_f&&_f()">'+esc(okLabel)+'</button></div></div></div>';
 }
 function closeModal(){ $("modal-root").innerHTML=""; }
-function readImage(input, cb){ var f=input.files&&input.files[0]; if(!f){cb("");return;}
+/* 2.45 imagem leve: logo no maximo 512px (aparece com ate 92px na
+   tela) e cartaz no maximo 900px, com teto de tamanho do arquivo
+   embutido (recomprime em degraus se passar). Imagem ja cadastrada
+   nao e alterada; cartaz/logo nao entram no cupom nem no ingresso,
+   entao a impressao nao piora. Transparencia de PNG/WebP da logo
+   e preservada (WebP); foto/cartaz vira JPEG. */
+function dimensoesImagemAlvo(largura,altura,maximo){
+  var w=Math.max(1,Math.round(Number(largura)||1));
+  var h=Math.max(1,Math.round(Number(altura)||1));
+  var max=Math.max(1,Number(maximo)||900);
+  var r=Math.min(1,max/Math.max(w,h));
+  return {largura:Math.max(1,Math.round(w*r)),
+    altura:Math.max(1,Math.round(h*r))};
+}
+function readImage(input, cb, tipo){ var f=input.files&&input.files[0]; if(!f){cb("");return;}
   if(["image/jpeg","image/png","image/webp","image/gif"].indexOf(f.type)<0){
     toast("Escolha uma imagem JPG, PNG ou WebP (SVG não é aceito).","err"); cb(""); return; }
   if(f.size>8*1024*1024){ toast("Imagem muito grande: escolha uma de até 8 MB.","err"); cb(""); return; }
+  var ehLogo=tipo==="logo";
+  var maxDim=ehLogo?512:900, teto=ehLogo?140000:380000;
   var img=new Image(), url=URL.createObjectURL(f);
-  img.onload=function(){ var max=900, r=Math.min(1,max/Math.max(img.width,img.height));
-    var c=document.createElement("canvas"); c.width=Math.round(img.width*r); c.height=Math.round(img.height*r);
-    c.getContext("2d").drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(url);
-    cb(c.toDataURL("image/jpeg",0.82)); };
-  img.onerror=function(){ toast("Não consegui ler essa imagem.","err"); cb(""); };
+  img.onload=function(){
+    URL.revokeObjectURL(url);
+    var tentativas=[{m:maxDim,q:0.82},{m:maxDim,q:0.72},
+      {m:Math.round(maxDim*0.8),q:0.68},{m:Math.round(maxDim*0.64),q:0.62}];
+    var saida="";
+    for(var i=0;i<tentativas.length;i++){
+      var d=dimensoesImagemAlvo(img.width,img.height,tentativas[i].m);
+      var c=document.createElement("canvas");
+      c.width=d.largura; c.height=d.altura;
+      c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+      if(ehLogo&&(f.type==="image/png"||f.type==="image/webp")){
+        saida=c.toDataURL("image/webp",tentativas[i].q);
+        if(saida.indexOf("data:image/webp")!==0) saida=c.toDataURL("image/png");
+      }else saida=c.toDataURL("image/jpeg",tentativas[i].q);
+      if(saida.length<=teto) break;
+    }
+    cb(saida); };
+  img.onerror=function(){ URL.revokeObjectURL(url);
+    toast("Não consegui ler essa imagem.","err"); cb(""); };
   img.src=url; }
 </script>
 <script>
@@ -1652,7 +1839,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.44</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.45</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -1695,7 +1882,7 @@ function doLogout(){
       firebaseConfig:cfg.firebaseConfig, firebaseAtivo:cfg.firebaseAtivo});
     state.syncedFirestore=false;
   }
-  save(false);
+  save(false); flushSaveLocal();
   fbAuthUser=null; ui.view="painel";
   if(sincronizado&&window.firebase&&firebase.apps.length&&fbDb){
     var recarregar=function(){ location.reload(); };
@@ -1803,6 +1990,7 @@ function restaurarFormulario(){
 function go(view){
   capturarFormularioAtual();
   if(view==="ingressos") ui.ticketLimit=30;
+  if(view==="clientes") ui.clientLimit=30;
   ui.view=viewPermitida(view)?view:"painel"; ui.menuOpen=false; render(); window.scrollTo(0,0);
 }
 function renderShell(){
@@ -1854,7 +2042,25 @@ function afterRender(){
 function drawQR(el, text){
   el.innerHTML="";
   if(window.QRCode){ try{ var tam=el.classList&&el.classList.contains("qr-online")?720:240; new QRCode(el,{text:text,width:tam,height:tam,correctLevel:QRCode.CorrectLevel.M}); return; }catch(e){} }
-  el.innerHTML='<div style="color:#111;line-height:1.35;padding:18px;font-weight:800;word-break:break-all;max-width:200px">'+esc(text)+'</div>';
+  /* 2.45: QR baixa sob demanda; enquanto baixa mostra aviso (nunca
+     tela morta) e, se a CDN falhar, o texto + botao de tentar de
+     novo. O codigo de 6 digitos segue visivel no ingresso. */
+  el.innerHTML='<div style="color:#111;line-height:1.35;padding:18px;font-weight:700;max-width:220px">Carregando o QR Code...</div>';
+  garantirQR().then(function(){
+    if(!document.body.contains(el)) return;
+    if(el.getAttribute("data-qr")&&el.getAttribute("data-qr")!==text) return;
+    drawQR(el,text);
+  }).catch(function(e){
+    if(!document.body.contains(el)) return;
+    el.innerHTML='<div style="color:#111;line-height:1.35;padding:14px;font-weight:700;word-break:break-all;max-width:220px">'+
+      esc((e&&e.message)||"Não consegui carregar o QR Code.")+
+      '<div style="margin-top:10px"><button type="button" class="btn small primary" onclick="tentarQRDeNovo(this)">Tentar de novo</button></div>'+
+      '<div style="margin-top:10px;font-size:.85em">'+esc(text)+'</div></div>';
+  });
+}
+function tentarQRDeNovo(btn){
+  var el=btn&&btn.closest?btn.closest("[data-qr]"):null;
+  if(el) drawQR(el,el.getAttribute("data-qr")||"");
 }
 /* ============ Pagamento Pix ao final da venda ============
    QR Code Pix estatico (BR Code / EMV) gerado no aparelho, sem API:
@@ -2154,7 +2360,7 @@ function viewEventos(){
   }
   html+='<div class="event-grid">'+state.events.slice().sort(function(a,b){return (a.inicio||"")<(b.inicio||"")?-1:1;}).map(function(e){
     var bs=state.batches.filter(function(b){return b.eventoId===e.id;});
-    return '<article class="card event-card"><div class="poster">'+(safeImageUrl(e.imagem)?'<img src="'+esc(safeImageUrl(e.imagem))+'" alt="Cartaz de '+esc(e.nome)+'">':esc(e.nome))+'</div>'+
+    return '<article class="card event-card"><div class="poster">'+(safeImageUrl(e.imagem)?'<img loading="lazy" decoding="async" src="'+esc(safeImageUrl(e.imagem))+'" alt="Cartaz de '+esc(e.nome)+'">':esc(e.nome))+'</div>'+
     '<div class="body"><div class="row between"><b style="font-size:1.08rem">'+esc(e.nome)+'</b>'+
     '<span class="badge '+(e.status==="abertas"?"green":e.status==="cancelado"?"red":"")+'">'+statusEventoLabel(e.status)+'</span></div>'+
     '<div class="small muted" style="margin:6px 0">'+fmtDT(e.inicio)+(e.fim?" até "+fmtDT(e.fim):"")+'<br>'+esc(e.local||"Local a definir")+
@@ -2366,6 +2572,7 @@ function divulgBtnHtml(c,small){
   return '<a class="btn wa'+(small?" small":"")+'" target="_blank" rel="noopener noreferrer" href="'+esc(waDivulgLink(c))+'" title="Abre o seu WhatsApp com a mensagem de divulgação pronta">WhatsApp divulgação</a>';
 }
 function viewClientes(){
+  garantirEscopoTela();
   if(!can("clientes"))
     return '<div class="card empty"><p>Você não tem a permissão <b>Clientes</b>. Peça ao administrador para liberar em Usuários.</p></div>';
   var editing=ui.editingClientId?clientById(ui.editingClientId):null;
@@ -2373,7 +2580,7 @@ function viewClientes(){
   var lista=filteredClients();
   var autorizam=state.clients.filter(function(x){return x.autorizaDivulgacao!==false;}).length;
   var evs=futureEvents(), evSel=divulgEvent();
-  var html='<div class="stats">'+
+  var html=escopoIngressosBannerHtml("todos")+'<div class="stats">'+
     '<div class="stat"><div class="ic-wrap">'+ICONS.clientes+'</div><div class="num">'+state.clients.length+'</div><div class="lbl">Clientes cadastrados</div></div>'+
     '<div class="stat"><div class="ic-wrap">'+ICONS.vender+'</div><div class="num">'+autorizam+'</div><div class="lbl">Autorizam divulgação de eventos futuros</div></div>'+
     '<div class="stat"><div class="ic-wrap">'+ICONS.x+'</div><div class="num">'+(state.clients.length-autorizam)+'</div><div class="lbl">Não recebem divulgação</div></div></div>';
@@ -2408,8 +2615,8 @@ function viewClientes(){
     '<button class="btn small" onclick="exportClientsCsv()">Exportar CSV</button></div>'+
     '<div class="grid2" style="margin-top:14px">'+
     '<div class="field"><label>Buscar por nome, WhatsApp, e-mail ou CPF</label>'+
-    '<input id="cli-busca" value="'+esc(ui.clientSearch)+'" placeholder="Digite para buscar..." oninput="ui.clientSearch=this.value;renderClientesList()"></div>'+
-    '<div class="field"><label>Divulgação</label><select aria-label="Filtro de divulgação" onchange="ui.clientDivulgFilter=this.value;render()">'+
+    '<input id="cli-busca" value="'+esc(ui.clientSearch)+'" placeholder="Digite para buscar..." oninput="ui.clientSearch=this.value;ui.clientLimit=30;agendarRenderClientesList()"></div>'+
+    '<div class="field"><label>Divulgação</label><select aria-label="Filtro de divulgação" onchange="ui.clientDivulgFilter=this.value;ui.clientLimit=30;render()">'+
     '<option value=""'+(!ui.clientDivulgFilter?" selected":"")+'>Todos os clientes</option>'+
     '<option value="sim"'+(ui.clientDivulgFilter==="sim"?" selected":"")+'>Só quem autoriza divulgação</option>'+
     '<option value="nao"'+(ui.clientDivulgFilter==="nao"?" selected":"")+'>Só quem não recebe divulgação</option></select></div></div>'+
@@ -2427,8 +2634,15 @@ function clientsListHtml(lista){
     return '<div class="empty"><h3 style="margin-bottom:8px">Nenhum cliente cadastrado ainda</h3><p>Cadastre acima ou venda um ingresso: o comprador entra automaticamente nesta base para os próximos eventos.</p></div>';
   if(!lista.length)
     return '<div class="empty"><p>Nenhum cliente encontrado com essa busca/filtro.</p></div>';
-  return '<div class="event-grid">'+lista.map(function(c){
-    var st=clientStats(c);
+  /* 2.45: pagina de 30 + Mostrar mais, igual Ingressos; a
+     estatistica vem do mapa pre-calculado (uma varredura). */
+  var pag=paginarLista(lista,ui.clientLimit);
+  var stats=estatisticasClientesMapa(state.clients,state.tickets);
+  return (pag.restantes>0
+    ? '<p class="small muted" style="margin:4px 0 10px">Mostrando '+pag.limite+
+      ' de '+pag.total+' cliente(s) da busca/filtro.</p>' : "")+
+  '<div class="event-grid">'+pag.pagina.map(function(c){
+    var st=stats[c.id]||{qtd:0,totalGasto:0,ultimaCompra:0};
     return '<article class="card" style="padding:18px"><div class="row between"><b style="font-size:1.05rem">'+esc(c.nome)+'</b>'+
       (c.autorizaDivulgacao===false?'<span class="badge red">Não recebe divulgação</span>':'<span class="badge green">Recebe divulgação</span>')+'</div>'+
       (fsMode()&&(!clienteDocValido(clienteDoc(c))||!(lastSynced.clientes&&lastSynced.clientes[c.id]===JSON.stringify(clienteDoc(c))))
@@ -2444,7 +2658,22 @@ function clientsListHtml(lista){
       '<button class="btn small" onclick="editClient('+jsArg(c.id)+')">Editar</button>'+
       (isAdmin()?'<button class="btn small danger" onclick="deleteClient('+jsArg(c.id)+')">Excluir</button>':"")+
       '</div></article>';
-  }).join("")+'</div>';
+  }).join("")+'</div>'+
+  (pag.restantes>0
+    ? '<div class="row" style="justify-content:center;margin-top:14px">'+
+      '<button class="btn" onclick="mostrarMaisClientes()">Mostrar mais ('+
+      pag.restantes+' restantes)</button></div>'
+    : "");
+}
+var clientesListTimer=null;
+function agendarRenderClientesList(){
+  /* Digitar nao remonta a lista a cada tecla (2.45). */
+  clearTimeout(clientesListTimer);
+  clientesListTimer=setTimeout(renderClientesList,150);
+}
+function mostrarMaisClientes(){
+  ui.clientLimit=(Number(ui.clientLimit)||30)+30;
+  renderClientesList();
 }
 function renderClientesList(){
   var el=$("clientes-lista"); if(!el){ render(); return; }
@@ -2511,7 +2740,8 @@ function deleteClient(id){
 function openClient(id){
   if(!can("clientes")) return toast("Você não tem a permissão Clientes.","err");
   var c=clientById(id); if(!c) return;
-  var st=clientStats(c);
+  var st=estatisticasClientesMapa(state.clients,state.tickets)[c.id]
+    ||clientStats(c);
   var nasc=c.nascimento?new Date(c.nascimento+"T12:00:00").toLocaleDateString("pt-BR"):"";
   var hist=st.tickets.length?st.tickets.map(function(t){
     var e=eventById(t.eventoId), s=ticketStatus(t);
@@ -2550,8 +2780,9 @@ function exportClientsCsv(){
   function cell(v){ return csvCell(v); }
   var linhas=[["Nome","WhatsApp","E-mail","CPF","Data de nascimento","Cidade","Observações",
     "Autoriza divulgação","Ingressos comprados","Total gasto (R$)","Última compra"].map(cell).join(";")];
+  var statsCsv=estatisticasClientesMapa(state.clients,state.tickets);
   lista.forEach(function(c){
-    var st=clientStats(c);
+    var st=statsCsv[c.id]||{qtd:0,totalGasto:0,ultimaCompra:0};
     linhas.push([c.nome,fmtWhats(c.whatsapp),c.email,fmtCpf(c.cpf),
       c.nascimento?new Date(c.nascimento+"T12:00:00").toLocaleDateString("pt-BR"):"",
       c.cidade,c.observacoes,c.autorizaDivulgacao===false?"Não":"Sim",
@@ -3193,11 +3424,11 @@ function sendButtonsHtml(t){
     ? '<p class="small muted no-print" style="margin-bottom:10px"><b>Venda avulsa</b> — sem telefone para envio. Imprima ou mostre o QR Code.</p>'
     : "")+'<div class="row no-print">';
   if(canPrintTickets()&&ticketVisivelParaMim(t)) html+='<button class="btn primary small" onclick="printTicket('+jsArg(t.id)+')">Imprimir cupom '+papelCupomAtual()+'mm</button>';
-  if(can("reenviar")&&waLink(t)) html+='<a class="btn wa small" target="_blank" rel="noopener noreferrer" href="'+esc(waLink(t))+'">Enviar pelo meu WhatsApp</a>';
+  if(can("reenviar")&&waLink(t)) html+='<a class="btn wa small" target="_blank" rel="noopener noreferrer" onclick="garantirAoCompartilhar('+jsArg(t.id)+')" href="'+esc(waLink(t))+'">Enviar pelo meu WhatsApp</a>';
   if(!avulso&&t.email && can("reenviar")){
     if(state.config.emailProvedor==="emailjs" && state.config.emailServicoId)
       html+='<button class="btn small" onclick="sendEmailJs('+jsArg(t.id)+')">Enviar e-mail automático</button>';
-    html+='<a class="btn small" href="'+esc(mailLink(t))+'">Enviar por e-mail</a>';
+    html+='<a class="btn small" onclick="garantirAoCompartilhar('+jsArg(t.id)+')" href="'+esc(mailLink(t))+'">Enviar por e-mail</a>';
   }
   if(t.pagamento==="pix"&&ticketVisivelParaMim(t)&&(can("vender")||can("reenviar")||can("verTodasVendas"))) html+='<button class="btn small" onclick="showPixTicket('+jsArg(t.id)+')">QR Code Pix</button>';
   html+='<button class="btn small ghost" onclick="showTicket('+jsArg(t.id)+')">Ver ingresso virtual</button></div>';
@@ -3209,6 +3440,7 @@ function sendEmailJs(ticketId){
   if(!t||isAvulso(t)||!t.email) return toast("Venda avulsa não tem e-mail do cliente para enviar.","err");
   var cfg=state.config;
   toast("Enviando e-mail...");
+  garantirCodigo6Ingressos([t]).then(function(){
   fetch("https://api.emailjs.com/api/v1.0/email/send",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({service_id:cfg.emailServicoId,template_id:cfg.emailTemplateId,user_id:cfg.emailChavePublica,
       template_params:{to_email:t.email,to_name:t.comprador,subject:fillTemplate(cfg.msgEmailAssunto,t),
@@ -3216,6 +3448,7 @@ function sendEmailJs(ticketId){
   .then(function(r){ if(!r.ok) throw new Error(r.status);
     audit("Enviou ingresso por e-mail", t.codigo+" para "+t.email); save(); toast("E-mail enviado para "+t.email); })
   .catch(function(){ toast("Não consegui enviar automático. Use o botão “Enviar por e-mail”.","err"); });
+  });
 }
 /* 2.37: codigo de entrada em destaque logo abaixo do QR, em todas
    as superficies (resultado da venda, Ver ingresso, pagina publica). */
@@ -3276,7 +3509,7 @@ function showTicket(id,jaTentouCodigo6){
   var t=state.tickets.find(function(x){return x.id===id;}); if(!t) return;
   if(!ticketVisivelParaMim(t)&&!can("checkin")&&!can("buscarIngresso"))
     return toast("Você não tem permissão para ver este ingresso.","err");
-  if(!codigo6Valido(t.codigo6)&&!jaTentouCodigo6){
+  if(!jaTentouCodigo6){
     garantirCodigo6Ingressos([t]).then(function(){ showTicket(id,true); });
     return;
   }
@@ -3394,6 +3627,14 @@ function creditoDocDe(t,calc,codigo,validadeEm,quando,quem,quemId){
 }
 function naoUtilizadosCardHtml(){
   if(!podeExecutarDevolucao()&&!podeCheckinManual()) return "";
+  /* 2.45: abertura so traz eventos ativos; sem o historico dos
+     passados carregado, o card nao mostra zero falso. */
+  if(typeof escopoPassadosCarregado==="function"
+      &&!escopoPassadosCarregado()&&podeListarIngressos())
+    return '<div class="card section"><div class="row between">'+
+      '<h3 style="margin:0">Não utilizados após o evento</h3>'+
+      '<button class="btn small primary" onclick="go(\'naoutilizados\')">Ver relatório</button></div>'+
+      '<p class="small muted" style="margin-top:10px">Ingressos pagos sem entrada, de evento passado, para <b>devolução parcial</b>, <b>crédito</b> ou <b>check-in manual</b>. O histórico carrega ao abrir o relatório, sem pesar a abertura do sistema.</p></div>';
   var lista=naoUtilizadosElegiveis();
   var total=round2(lista.reduce(function(s,t){
     return s+(Number(t.valor)||0); },0));
@@ -3406,6 +3647,7 @@ function naoUtilizadosCardHtml(){
     '<p class="small muted" style="margin-top:10px">Dá para fazer <b>devolução parcial (%)</b>, <b>virar crédito</b> para a próxima compra ou <b>check-in manual</b> (exceção administrativa após o fim do evento), ingresso a ingresso.</p></div>';
 }
 function viewNaoUtilizados(){
+  garantirEscopoTela();
   if(!podeExecutarDevolucao()&&!podeCheckinManual())
     return '<div class="card empty"><p>Você não tem permissão para esta tela. Peça ao administrador ou a quem tem <b>Check-in</b>, <b>Relatórios</b> ou <b>Configurações</b>.</p>'+
       '<button class="btn primary" style="margin-top:14px" onclick="go(\'painel\')">Voltar ao Painel</button></div>';
@@ -3418,7 +3660,7 @@ function viewNaoUtilizados(){
     'O QR Code deixa de valer na portaria, o estoque não volta para o lote e a comissão pendente reduz na mesma proporção (comissão já paga mantém).</p>'+
     (ui.creditosSemRegras
       ? '<div class="notice" style="margin-top:12px"><span class="dot"></span><div><b>Créditos ainda não liberados no banco:</b> <span class="muted">publique as <b>regras 3.3</b> (Configurações → Banco de dados → Copiar regras) antes de gerar ou usar crédito. A devolução parcial também precisa das regras 3.3 no banco.</span></div></div>'
-      : "")+'</div>';
+      : "")+'</div>'+escopoIngressosBannerHtml("passados");
   if(!lista.length){
     html+='<div class="card empty"><p>Nenhum ingresso pago sem entrada de evento passado no momento.</p></div>';
   }else{
@@ -3846,34 +4088,44 @@ function cupomHtml(t,via,vias,teste){
 }
 function renderPrintCupons(htmlCupons,papel){
   var root=$("print-root"); if(!root) return;
-  root.innerHTML=htmlCupons;
-  root.querySelectorAll("[data-qr-print]").forEach(function(el){
-    var text=el.getAttribute("data-qr-print"); el.innerHTML="";
-    if(window.QRCode){ try{ new QRCode(el,{text:text,width:384,height:384,correctLevel:QRCode.CorrectLevel.M}); return; }catch(e){} }
-    el.innerHTML='<div style="color:#000;font-weight:800;word-break:break-all;padding:6mm 0">'+esc(text)+'</div>';
+  /* 2.45: o gerador de QR baixa sob demanda antes de imprimir; se
+     a CDN falhar, avisa claro e imprime com o codigo de 6 digitos
+     em destaque (da para reimprimir quando a internet voltar). */
+  garantirQR().catch(function(e){
+    toast(((e&&e.message)||"Não consegui carregar o QR Code.")+
+      " Vou imprimir com o código de entrada em destaque; reimprima depois para sair com QR.","err");
+    return false;
+  }).then(function(){
+    root.innerHTML=htmlCupons;
+    root.querySelectorAll("[data-qr-print]").forEach(function(el){
+      var text=el.getAttribute("data-qr-print"); el.innerHTML="";
+      if(window.QRCode){ try{ new QRCode(el,{text:text,width:384,height:384,correctLevel:QRCode.CorrectLevel.M}); return; }catch(e){} }
+      el.innerHTML='<div style="color:#000;font-weight:800;word-break:break-all;padding:6mm 0">'+esc(text)+'</div>';
+    });
+    var st=$("print-page-style");
+    if(st) st.textContent="@media print{@page{size:"+papel+"mm auto;margin:0}}";
+    document.body.classList.toggle("papel-58",papel==="58");
+    /* Espera o QR Code desenhar antes de abrir a impressão. */
+    setTimeout(function(){ window.print(); },420);
   });
-  var st=$("print-page-style");
-  if(st) st.textContent="@media print{@page{size:"+papel+"mm auto;margin:0}}";
-  document.body.classList.toggle("papel-58",papel==="58");
-  /* Espera o QR Code desenhar antes de abrir a impressão do navegador. */
-  setTimeout(function(){ window.print(); },420);
 }
 window.addEventListener("afterprint",function(){
   var root=$("print-root"); if(root) root.innerHTML="";
   document.body.classList.remove("papel-58");
 });
-function printTickets(ids){
+function printTickets(ids,jaTentouGarantir){
   if(!canPrintTickets()) return toast("Seu perfil não imprime cupom. Peça ao vendedor ou ao administrador.","err");
   var tickets=(ids||[]).map(function(id){
     return state.tickets.find(function(x){return x.id===id;});
   }).filter(function(t){ return t&&!t.cancelado&&ticketVisivelParaMim(t); });
   if(!tickets.length) return toast("Nenhum ingresso válido para imprimir (ingresso cancelado não imprime cupom).","err");
   /* 2.37: cupom sem codigo de 6 digitos nao sai em silencio: relê/
-     regulariza antes; se nao der, o operador confirma. */
-  if(tickets.some(function(t){return !codigo6Valido(t.codigo6);})){
+     regulariza antes; se nao der, o operador confirma. 2.45: a
+     mesma passagem revalida o publico (marca fresca nao le). */
+  if(!jaTentouGarantir){
     garantirCodigo6Ingressos(tickets).then(function(){
       if(tickets.every(function(t){return codigo6Valido(t.codigo6);}))
-        printTickets(ids);
+        printTickets(ids,true);
       else confirmModal("Ingresso sem código de 6 dígitos",
         "Este ingresso ainda não tem o código de entrada de 6 dígitos e não consegui regularizar agora (sem internet ou sem ser administrador). O QR Code continua valendo na portaria. Imprimir mesmo assim, só com o código BV?",
         "Imprimir mesmo assim",function(){ printTicketsDireto(tickets); });
@@ -3931,6 +4183,7 @@ function renderPublicTicket(t){
 
 /* ============ Lista de ingressos / vendas ============ */
 function viewIngressos(){
+  garantirEscopoTela();
   if(!can("verTodasVendas")&&!can("verPropriasVendas"))
     return '<div class="card empty"><p>Você não tem permissão para ver ingressos/vendas.</p></div>';
   /* Evento salvo que sumiu volta para Todos ANTES de filtrar. */
@@ -3963,6 +4216,7 @@ function viewIngressos(){
     '<div class="field"><label>Buscar (nome sem acento, código, WhatsApp ou CPF)</label><input id="tk-search" value="'+esc(ui.ticketSearch)+'" placeholder="Digite para buscar" oninput="ui.ticketSearch=this.value;ui.ticketLimit=30;agendarRefreshTicketList()"></div>'+
     '<div class="field"><label>Status</label><select onchange="ui.ticketStatus=this.value;ui.ticketLimit=30;render()"><option value="">Todos</option>'+
       [["ativo","ativo"],["parcial","parcial"],["utilizado","utilizado"],["cancelado","cancelado"],["devolvido","devolvido (parcial)"],["credito","virou crédito"]].map(function(s){return '<option value="'+s[0]+'"'+(ui.ticketStatus===s[0]?" selected":"")+'>'+s[1]+'</option>';}).join("")+'</select></div></div>'+
+    escopoIngressosBannerHtml(ui.ticketEvent||"todos")+
     '<div id="ticket-list">'+ticketListHtml(list)+'</div></div>';
   return html;
 }
@@ -4009,8 +4263,8 @@ function ticketListHtml(list){
     '<td><div class="row">'+
       '<button class="btn small" onclick="showTicket('+jsArg(t.id)+')">Ver</button>'+
       (canPrintTickets()&&!t.cancelado&&t.status!=="devolvido"&&t.status!=="credito"?'<button class="btn small primary" onclick="printTicket('+jsArg(t.id)+')">Reimprimir cupom</button>':"")+
-      (can("reenviar")&&waLink(t)&&!t.cancelado&&t.status!=="devolvido"&&t.status!=="credito"?'<a class="btn small wa" target="_blank" rel="noopener noreferrer" href="'+esc(waLink(t))+'">WhatsApp</a>':"")+
-      (can("reenviar")&&!isAvulso(t)&&t.email&&!t.cancelado&&t.status!=="devolvido"&&t.status!=="credito"?'<a class="btn small" href="'+esc(mailLink(t))+'">E-mail</a>':"")+
+      (can("reenviar")&&waLink(t)&&!t.cancelado&&t.status!=="devolvido"&&t.status!=="credito"?'<a class="btn small wa" target="_blank" rel="noopener noreferrer" onclick="garantirAoCompartilhar('+jsArg(t.id)+')" href="'+esc(waLink(t))+'">WhatsApp</a>':"")+
+      (can("reenviar")&&!isAvulso(t)&&t.email&&!t.cancelado&&t.status!=="devolvido"&&t.status!=="credito"?'<a class="btn small" onclick="garantirAoCompartilhar('+jsArg(t.id)+')" href="'+esc(mailLink(t))+'">E-mail</a>':"")+
       (can("reemitir")&&!t.cancelado&&t.status!=="devolvido"&&t.status!=="credito"&&t.entradas===0&&(!isCortesia(t)||isAdmin())?'<button class="btn small" onclick="reissueTicket('+jsArg(t.id)+')">Reemitir</button>':"")+
       (!t.cancelado&&canCancelTicket(t)?'<button class="btn small danger" onclick="cancelTicket('+jsArg(t.id)+')">Cancelar ingresso</button>':"")+
     '</div></td></tr>'; }).join("")+'</table></div>'+
@@ -4185,6 +4439,7 @@ function viewPortaria(){
   if(!evs.some(function(e){return e.id===ui.portariaEventId;}))
     ui.portariaEventId = evs.length ? (evs.find(function(e){return e.status==="abertas";})||evs[0]).id : "";
   var ev=eventById(ui.portariaEventId);
+  garantirEscopoTela();
   var buscaCompleta=state.config.buscaManual && can("buscarIngresso");
   if(!ev) return '<div class="card empty"><p>Nenhum evento para a portaria. Cadastre um evento para liberar entradas.</p></div>';
 
@@ -4374,7 +4629,21 @@ function toggleScanner(){
   if(!can("checkin")) return toast("Você não tem a permissão de check-in com câmera.","err");
   if(ui.scannerOn){ stopScanner(); render(); return; }
   ui.portPasso="escolher";
-  if(!window.Html5Qrcode){ toast("Leitor de QR Code não carregou. Use o código manual abaixo.","err"); return; }
+  if(!window.Html5Qrcode){
+    if(ui.scannerCarregando) return;
+    ui.scannerCarregando=true;
+    /* 2.45: scanner baixa so ao tocar em Ler QR Code. */
+    toast("Carregando o leitor de QR Code...");
+    garantirScanner().then(function(){
+      ui.scannerCarregando=false;
+      if(ui.view==="portaria"&&!ui.scannerOn) toggleScanner();
+    }).catch(function(e){
+      ui.scannerCarregando=false;
+      toast(((e&&e.message)||"Não consegui baixar o leitor de QR Code.")+
+        " Use o código de 6 dígitos ou toque em Ler QR Code para tentar de novo.","err");
+    });
+    return;
+  }
   scanner=new Html5Qrcode("reader");
   ui.scannerOn=true;
   var btn=$("scan-btn"); if(btn) btn.textContent="Parar câmera";
@@ -4499,8 +4768,20 @@ function portBuscarCodigo(){
   }
   var el=$("port-results-codigo"); if(!el) return;
   var list=state.tickets.filter(function(t){return t.codigo6===q;});
-  el.innerHTML=list.length ? portResultsHtml(list)
-    : '<p class="muted">Não achei. Confira o código ou tente pelo QR Code.</p>';
+  if(list.length){ el.innerHTML=portResultsHtml(list); return; }
+  if(!fsMode()){
+    el.innerHTML='<p class="muted">Não achei. Confira o código ou tente pelo QR Code.</p>';
+    return;
+  }
+  /* 2.45: codigo de outro evento (fora do escopo ativo) vem por
+     consulta direta, sem baixar o evento inteiro. */
+  el.innerHTML='<p class="muted">Procurando no banco...</p>';
+  consultarIngressosDireto("codigo6",q).then(function(){
+    var el2=$("port-results-codigo"); if(!el2) return;
+    var achados=state.tickets.filter(function(t){return t.codigo6===q;});
+    el2.innerHTML=achados.length ? portResultsHtml(achados)
+      : '<p class="muted">Não achei. Confira o código ou tente pelo QR Code.</p>';
+  });
 }
 function portBuscarUnico(){
   var campo=$("port-busca"); if(!campo) return;
@@ -4529,13 +4810,74 @@ function portBuscarUnico(){
       default: return semAcento(t.comprador).indexOf(qNorm)>=0;
     }
   });
-  el.innerHTML=list.length ? portResultsHtml(list)
-    : '<p class="muted">Não achei. Confira o nome ou tente pelo QR Code.</p>';
+  if(list.length){ el.innerHTML=portResultsHtml(list); return; }
+  /* 2.45: outro evento fora do escopo ativo: consulta direta
+     exata (e-mail/CPF/WhatsApp/codigo/nome exato). Busca parcial
+     por nome continua so nos eventos carregados, porque o banco
+     nao busca pedaco de texto sem baixar a colecao. */
+  var consultas=[];
+  if(fsMode()){
+    if(tipo==="codigo6") consultas.push(["codigo6",qd]);
+    else if(tipo==="bv"&&bv) consultas.push(["codigo",bv]);
+    else if(tipo==="email") consultas.push(["email",q.toLowerCase()]);
+    else if(tipo==="cpf_whatsapp"||tipo==="whatsapp"){
+      consultas.push(["cpf",qd]);
+      consultas.push(["whatsapp",fmtWhats(qd)]);
+    }
+    else if(tipo==="nome") consultas.push(["comprador",q]);
+  }
+  if(!consultas.length){
+    el.innerHTML='<p class="muted">Não achei. Confira o nome ou tente pelo QR Code.</p>';
+    return;
+  }
+  el.innerHTML='<p class="muted">Procurando no banco...</p>';
+  Promise.all(consultas.map(function(c){
+    return consultarIngressosDireto(c[0],c[1]);
+  })).then(function(){
+    var el2=$("port-results"); if(!el2) return;
+    var achados=state.tickets.filter(function(t){
+      switch(tipo){
+        case "codigo6": return t.codigo6===qd;
+        case "bv": return !!bv&&String(t.codigo||"").toUpperCase()===bv;
+        case "email": return !isAvulso(t)&&String(t.email||"").trim().toLowerCase()===q.toLowerCase();
+        case "cpf_whatsapp":
+          return (!isAvulso(t)&&cpfMatches(t.cpf,qd))
+            || (whatsExibicao(t)&&normWhats(whatsExibicao(t))===qd);
+        case "whatsapp":
+          return (whatsExibicao(t)&&normWhats(whatsExibicao(t))===qd)
+            || (!isAvulso(t)&&cpfMatches(t.cpf,qd));
+        default: return semAcento(t.comprador).indexOf(qNorm)>=0;
+      }
+    });
+    el2.innerHTML=achados.length ? portResultsHtml(achados)
+      : '<p class="muted">Não achei. Confira o nome ou tente pelo QR Code.</p>';
+  });
 }
 function processCheckin(raw){
   if(!can("checkin")) return toast("Você não tem a permissão de check-in na portaria.","err");
   var t=findTicket(raw);
   ui.pendingCasal=null;
+  if(!t&&fsMode()){
+    /* 2.45: QR/codigo de evento fora do escopo ativo vem por
+       consulta direta de 1 documento (token/codigo/codigo6). */
+    var key=extractToken(raw), bv=normalizarCodigoBusca(key);
+    var campo=codigo6Valido(key)?"codigo6":bv?"codigo":"token";
+    var valor=campo==="codigo"?bv:key;
+    toast("Procurando o ingresso no banco...");
+    consultarIngressosDireto(campo,valor,12).then(function(achados){
+      var t2=findTicket(raw)
+        ||achados.filter(function(x){
+            return x.eventoId===ui.portariaEventId; })[0]
+        ||achados[0]||null;
+      if(!t2){
+        portBloquear("err","Não achei",
+          "Este QR Code/código não foi encontrado. Confira o código ou busque pelo nome.");
+        return;
+      }
+      portConferir(t2.id);
+    });
+    return;
+  }
   if(!t){
     portBloquear("err","Não achei",
       "Este QR Code/código não foi encontrado. Confira o código ou busque pelo nome.");
@@ -4828,6 +5170,14 @@ function deleteUser(id){
       &&state.users.filter(function(x){return x.perfil==="administrador"&&x.ativo;}).length<=1)
     return toast("Este é o único administrador ativo: cadastre outro administrador antes de excluir.","err");
   if(exigeBanco("excluir o usuário")) return;
+  if(fsMode()&&!escopoTodosCarregado()&&!deleteUser._historico){
+    toast("Conferindo a comissão pendente no histórico completo...");
+    carregarIngressosEscopo("todos",true).then(function(){
+      deleteUser._historico=true; deleteUser(id);
+      deleteUser._historico=false;
+    });
+    return;
+  }
   var pendente=comissaoPendenteUsuario(id);
   confirmModal("Excluir usuário",
     "Excluir "+u.nome+" ("+u.email+")? Ele perde o acesso ao sistema e some da lista de usuários. "
@@ -4900,11 +5250,13 @@ function cortesiaReportHtml(escopo){
 }
 function viewRelatorios(){
   var escopo=escopoRelatorioAtual();
+  garantirEscopoTela();
   if(!can("relatorios")){
     /* Sem permissao de relatorios, a tela e so comissoes — com o
        mesmo seletor de escopo no topo do cartao. */
     var com=commissionSectionHtml(true);
-    return com||'<div class="card empty"><p>Você não tem permissão para ver relatórios nem comissões.</p></div>';
+    return com?escopoIngressosBannerHtml(escopo)+com
+      :'<div class="card empty"><p>Você não tem permissão para ver relatórios nem comissões.</p></div>';
   }
   /* Padrao Todos os eventos: comissao pendente de evento arquivado
      nunca some sozinha. Todos os blocos respeitam o escopo. */
@@ -4914,7 +5266,8 @@ function viewRelatorios(){
   var total=list.reduce(function(s,t){return s+valorReceita(t);},0);
   var entradas=listAll.reduce(function(s,t){return s+(Number(t.entradas)||0);},0);
   var cancelados=filtrarEscopo(visibleTickets(),escopo).filter(function(t){return t.cancelado;}).length;
-  var html='<div class="card section"><div class="grid2" style="align-items:end"><div class="field" style="margin:0"><label>Mostrar:</label>'+
+  var html=escopoIngressosBannerHtml(escopo)+
+    '<div class="card section"><div class="grid2" style="align-items:end"><div class="field" style="margin:0"><label>Mostrar:</label>'+
     escopoSelectHtml(escopo,"definirEscopoRelatorio","Evento mostrado nos relatórios")+'</div>'+
     '<div class="field" style="margin:0"><label>Exportar</label><div class="row"><button class="btn" onclick="exportCSV()">Baixar lista (CSV/planilha)</button>'+
     (podeExecutarDevolucao()?'<button class="btn primary" onclick="go(\'naoutilizados\')">Não utilizados após o evento</button>':"")+
@@ -5340,7 +5693,7 @@ function viewConfig(){
     '<li>Nos aparelhos dos vendedores e porteiros, é só abrir o sistema e <b>entrar com o e-mail e a senha do operador</b> — ninguém precisa colar configuração nenhuma.</li></ol></div>'+
     '<div class="field"><label>App Check — chave do site reCAPTCHA v3 (opcional, desligado por padrão)</label>'+
     '<input id="cfg-appcheck" value="'+esc(c.appCheckSiteKey||"")+'" placeholder="Deixe vazio para manter desligado" autocomplete="off">'+
-    '<div class="small muted">Só preencha depois de registrar o app Web no App Check do console. Sem a chave, nada muda. Não ligue a fiscalização (enforcement) antes de testar web e aplicativo — o app Android usa a mesma chave de API via REST.</div></div>'+
+    '<div class="small muted">Só preencha depois de registrar o app Web no App Check do console. Sem a chave, nada muda. A chave vale ao recarregar a página. Não ligue a fiscalização (enforcement) antes de testar web e aplicativo — o app Android usa a mesma chave de API via REST.</div></div>'+
     '<div class="field"><label>Trocar de projeto (opcional)</label>'+
     '<textarea id="cfg-firebase" rows="4" placeholder="Deixe vazio para continuar no projeto '+esc(firebaseProjectId())+'. Cole outro firebaseConfig só se quiser trocar de projeto."></textarea>'+
     '<div class="small muted">A configuração atual fica guardada no sistema e não é mostrada na tela.</div></div>'+
@@ -5362,13 +5715,22 @@ function viewConfig(){
     (ui.configSyncPendente?'<div class="notice" style="margin-bottom:14px"><span class="dot"></span><div><b>Configurações salvas neste aparelho, sincronizando com o banco...</b> <span class="muted">Aguarde o LED ficar verde/confirmar antes de fechar.</span></div></div>':"")+
     '<div class="row" style="margin-bottom:30px"><button class="btn primary" onclick="saveConfig()">Salvar configurações</button></div>';
 }
-function exportBackup(){
+function exportBackup(jaCarregouHistorico){
   if(!isAdmin()) return toast("Backup completo só o administrador baixa (contém dados pessoais de clientes e ingressos).","err");
+  /* 2.45: backup "completo" nao sai so com os eventos ativos. */
+  if(fsMode()&&!jaCarregouHistorico&&!escopoTodosCarregado()){
+    toast("Carregando o histórico completo para o backup...");
+    carregarIngressosEscopo("todos",true).then(function(ok){
+      if(ok) exportBackup(true);
+      else toast("Backup NÃO baixado: não consegui carregar o histórico completo agora. Confira a internet e toque em Baixar backup de novo.","err");
+    });
+    return;
+  }
   audit("Baixou backup","Backup JSON completo (sem senhas) baixado pelo administrador");
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.44",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.45",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
@@ -5469,7 +5831,7 @@ function saveConfig(){
     if(novoFirebase&&firebaseProjectMismatch(novoFirebase)){
       save(false); liberaBusy("config"); render();
       toast("Configurações salvas."+avisoCortes+" Recarregando para trocar para o projeto "+firebaseProjectId()+"...");
-      setTimeout(function(){ location.reload(); },900);
+      flushSaveLocal(); setTimeout(function(){ location.reload(); },900);
       return;
     }
     if(fsMode()){
@@ -5490,14 +5852,14 @@ function saveConfig(){
     if(c.firebaseAtivo&&fsConfigured()){
       toast("Configurações salvas neste aparelho."+avisoCortes+" Falta entrar com o administrador do banco para sincronizar — toque no botão do aviso amarelo.");
       if(typeof fbAuthUser!=="undefined"&&fbAuthUser&&!fbProfileOk) handleAuthUser(fbAuthUser);
-      else { initFirebase(); watchAuth(); probeFirebaseSetup(); }
+      else { watchAuth(); probeFirebaseSetup(); }
     }
     else toast("Configurações salvas!"+avisoCortes);
   };
   var file=$("cfg-logo");
   if(file && file.files.length) readImage(file,function(img){
     if(!img){ liberaBusy("config"); return; } finish(img);
-  });
+  },"logo");
   else finish("");
 }
 /* ============ Firebase: Authentication + Firestore (base principal) ============ */
@@ -5537,8 +5899,16 @@ function fsMode(){
 function refreshPerfilConfigServidor(exigirConfig){
   if(!fsMode()) return Promise.resolve(true);
   var uidAtual=fbAuthUser.uid;
-  return fbDb.collection("usuarios").doc(uidAtual).get({source:"server"})
-  .then(function(snap){
+  /* 2.45: perfil e configuracao do servidor em PARALELO (antes um
+     esperava o outro em toda venda/check-in). Erro de config nao
+     derruba a leitura do perfil, igual a antes. */
+  return Promise.all([
+    fbDb.collection("usuarios").doc(uidAtual).get({source:"server"}),
+    fbDb.collection("configuracoes").doc("geral").get({source:"server"})
+      .then(function(s){ return {snap:s}; })
+      .catch(function(e){ return {erro:e}; })
+  ]).then(function(res){
+    var snap=res[0], cfgRes=res[1];
     if(!snap.exists){
       var e=new Error("SEM_PERFIL");
       e.mensagemUsuario="seu perfil de operador não foi encontrado no banco. Peça ao administrador para conferir seu cadastro em Usuários.";
@@ -5556,43 +5926,41 @@ function refreshPerfilConfigServidor(exigirConfig){
     if(local&&local.senhaHash) prof.senhaHash=local.senhaHash;
     state.users=state.users.filter(function(u){return u.id!==uidAtual;});
     state.users.push(prof);
-    return fbDb.collection("configuracoes").doc("geral").get({source:"server"})
-      .then(function(csnap){
-        if(csnap.exists){
-          var keep={firebaseConfig:state.config.firebaseConfig,firebaseAtivo:state.config.firebaseAtivo,
-            papelCupom:state.config.papelCupom,imprimirAutoBalcao:state.config.imprimirAutoBalcao,
-            viasCupom:state.config.viasCupom,rodapeCupom:state.config.rodapeCupom};
-          state.config=Object.assign(defaultConfig(),csnap.data(),keep);
-          state.config.cortesiaSomenteAdmin=true; state.config.comissaoCortesia=false;
-          if(me()&&me().perfil==="porteiro"&&!can("configuracoes")){
-            ["chavePix","nomeRecebedorPix","cidadePix","emailServicoId",
-             "emailTemplateId","emailChavePublica","appCheckSiteKey"]
-              .forEach(function(k){ state.config[k]=""; });
-          }
-          ui.configServidorConfirmada=true;
-          if(typeof configDoc==="function")
-            lastSynced.configuracoes={geral:JSON.stringify(configDoc())};
-        }else{
-          ui.configServidorConfirmada=false;
-          if(exigirConfig){
-            var e3=new Error("SEM_CONFIG");
-            e3.mensagemUsuario="as configurações (comissão) não foram encontradas no banco, então a venda NÃO foi gerada. Confira a conexão e toque em Gerar de novo; se continuar, salve as Configurações de novo como administrador.";
-            throw e3;
-          }
-        }
-        save(false);
-        return true;
-      }).catch(function(e){
-        ui.configServidorConfirmada=false;
-        save(false);
-        if(exigirConfig){
-          if(e&&e.mensagemUsuario) throw e;
-          var e4=new Error("CONFIG_NAO_CONFIRMADA");
-          e4.mensagemUsuario="não consegui confirmar as configurações/comissão no banco agora, então a venda NÃO foi gerada (nada foi vendido). Confira a internet e toque em Gerar de novo.";
-          throw e4;
-        }
-        return true;
-      });
+    if(cfgRes.erro){
+      ui.configServidorConfirmada=false;
+      save(false);
+      if(exigirConfig){
+        var e4=new Error("CONFIG_NAO_CONFIRMADA");
+        e4.mensagemUsuario="não consegui confirmar as configurações/comissão no banco agora, então a venda NÃO foi gerada (nada foi vendido). Confira a internet e toque em Gerar de novo.";
+        throw e4;
+      }
+      return true;
+    }
+    var csnap=cfgRes.snap;
+    if(csnap.exists){
+      var keep={firebaseConfig:state.config.firebaseConfig,firebaseAtivo:state.config.firebaseAtivo,
+        papelCupom:state.config.papelCupom,imprimirAutoBalcao:state.config.imprimirAutoBalcao,
+        viasCupom:state.config.viasCupom,rodapeCupom:state.config.rodapeCupom};
+      state.config=Object.assign(defaultConfig(),csnap.data(),keep);
+      state.config.cortesiaSomenteAdmin=true; state.config.comissaoCortesia=false;
+      if(me()&&me().perfil==="porteiro"&&!can("configuracoes")){
+        ["chavePix","nomeRecebedorPix","cidadePix","emailServicoId",
+         "emailTemplateId","emailChavePublica","appCheckSiteKey"]
+          .forEach(function(k){ state.config[k]=""; });
+      }
+      ui.configServidorConfirmada=true;
+      if(typeof configDoc==="function")
+        lastSynced.configuracoes={geral:JSON.stringify(configDoc())};
+    }else{
+      ui.configServidorConfirmada=false;
+      if(exigirConfig){
+        var e3=new Error("SEM_CONFIG");
+        e3.mensagemUsuario="as configurações (comissão) não foram encontradas no banco, então a venda NÃO foi gerada. Confira a conexão e toque em Gerar de novo; se continuar, salve as Configurações de novo como administrador.";
+        throw e3;
+      }
+    }
+    save(false);
+    return true;
   });
 }
 function exigeBanco(acao){
@@ -5617,10 +5985,20 @@ function exigeBanco(acao){
 function openBancoFlow(acao){
   if(!bancoLigado()) return toast("O Firestore está desligado neste aparelho (modo local). Ligue em Configurações → Banco de dados.","err");
   if(fsMode()) return toast("Você já está conectado ao banco de dados.");
+  if(!initFirebase()&&!firebaseProjectMismatch()&&!openBancoFlow._esperou){
+    openBancoFlow._esperou=true;
+    toast("Carregando o banco de dados...");
+    garantirFirebase().then(function(){
+      openBancoFlow._esperou=false; openBancoFlow(acao);
+    }).catch(function(){
+      openBancoFlow._esperou=false; openBancoFlow(acao);
+    });
+    return;
+  }
   if(!initFirebase()){
     $("modal-root").innerHTML='<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal">'+
       '<h3 style="font-size:1.12rem;margin-bottom:8px">Sem conexão com o Firebase</h3>'+
-      '<p class="muted">A biblioteca do Firebase não carregou neste aparelho — quase sempre é falta de internet. Verifique a conexão, feche e abra o sistema de novo. Seus dados deste aparelho continuam salvos aqui.</p>'+
+      '<p class="muted">'+esc((typeof firebaseCargaErro!=="undefined"&&firebaseCargaErro)||"A biblioteca do Firebase não carregou neste aparelho — quase sempre é falta de internet.")+' Verifique a conexão e toque em Verificar de novo. Seus dados deste aparelho continuam salvos aqui.</p>'+
       '<div class="row" style="justify-content:flex-end;margin-top:18px"><button class="btn primary" onclick="closeModal();recheckFirebase()">Verificar de novo</button></div></div></div>';
     return;
   }
@@ -5674,9 +6052,9 @@ function restoreDefaultFirebase(){
   state.config.firebaseAtivo=true; save(false);
   if(firebaseProjectMismatch()){
     toast("Voltando ao projeto padrão "+DEFAULT_FIREBASE_CONFIG.projectId+". Recarregando...");
-    setTimeout(function(){ location.reload(); },900); return;
+    flushSaveLocal(); setTimeout(function(){ location.reload(); },900); return;
   }
-  ui.firebaseStatus=null; initFirebase(); watchAuth(); render();
+  ui.firebaseStatus=null; watchAuth(); render();
   toast("Projeto padrão "+DEFAULT_FIREBASE_CONFIG.projectId+" restaurado. Entre com seu e-mail e senha.");
 }
 function probeFirebaseSetup(){
@@ -5685,8 +6063,15 @@ function probeFirebaseSetup(){
      permission-denied = banco ainda fechado pelas regras padrao. */
   if(ui.probingFirebase||!(fsConfigured()&&state.config.firebaseAtivo)) return;
   if(!initFirebase()){
-    ui.firebaseStatus="sem-conexao";
-    updateDbLed();
+    /* 2.45: Firebase baixa sem travar a tela; a verificacao espera
+       na fila e roda quando a biblioteca chegar. */
+    ui.probingFirebase=true; ui.firebaseStatus="verificando"; updateDbLed();
+    garantirFirebase().then(function(){
+      ui.probingFirebase=false; probeFirebaseSetup();
+    }).catch(function(){
+      ui.probingFirebase=false; ui.firebaseStatus="sem-conexao";
+      fbAuthPending=false; updateDbLed();
+    });
     return;
   }
   ui.probingFirebase=true;
@@ -5712,6 +6097,9 @@ function probeFirebaseSetup(){
 }
 function recheckFirebase(){
   ui.firebaseStatus="verificando"; updateDbLed();
+  garantirFirebase().catch(function(e){
+    toast((e&&e.message)||"Não consegui carregar o banco de dados agora.","err");
+  });
   setTimeout(function(){
     probeFirebaseSetup();
     /* Se o login do Firebase já existe mas o perfil não concluiu,
@@ -5935,7 +6323,14 @@ function loteDoc(b,comVendidos,recalcularVendidos){
    abaixo do teto gera. So da para afirmar com os ingressos do
    servidor carregados; sem eles, nao recalcula nada. */
 function loteVendidosDivergem(b){
-  if(!b||typeof b!=="object"||!ingressosServidorOk) return false;
+  /* 2.45: contador so diverge com os ingressos DAQUELE evento
+     carregados do servidor; lote arquivado fora do escopo nao
+     pode ter o contador rebaixado pela contagem parcial. */
+  if(!b||typeof b!=="object") return false;
+  if(typeof escopoEventoServidorCarregado==="function"
+      &&!escopoEventoServidorCarregado(b.eventoId)) return false;
+  if(typeof escopoEventoServidorCarregado!=="function"
+      &&!ingressosServidorOk) return false;
   return ALL_TYPES.some(function(tp){
     return b["vendidos_"+tp]!=null
       && clampInteiro(b["vendidos_"+tp],0,100000)!==soldCount(b.id,tp);
@@ -6077,12 +6472,28 @@ function saveFirebaseFromLogin(){
   state.config.firebaseConfig=raw; state.config.firebaseAtivo=true; save(false);
   if(firebaseProjectMismatch(raw)){
     toast("Projeto trocado para "+firebaseProjectId()+". Recarregando...");
-    setTimeout(function(){ location.reload(); },900); return;
+    flushSaveLocal(); setTimeout(function(){ location.reload(); },900); return;
   }
-  ui.firebaseStatus=null; initFirebase(); watchAuth(); render();
+  ui.firebaseStatus=null; watchAuth(); render();
   toast("Firestore configurado neste aparelho. Entre com seu e-mail e senha de operador.");
 }
-function loginFirestore(email,senha){
+function loginFirestore(email,senha,jaEsperouBiblioteca){
+  if(!initFirebase()&&!jaEsperouBiblioteca&&!firebaseProjectMismatch()){
+    /* 2.45: primeira tela nao espera o Firebase; tocar Entrar
+       espera a biblioteca na fila (sem guardar senha em arquivo). */
+    if(ui._loginCarregando) return;
+    ui._loginCarregando=true;
+    ui.firebaseStatus="verificando"; updateDbLed();
+    toast("Carregando o banco de dados para entrar...");
+    garantirFirebase().then(function(){
+      ui._loginCarregando=false;
+      loginFirestore(email,senha,true);
+    }).catch(function(){
+      ui._loginCarregando=false;
+      loginFirestore(email,senha,true);
+    });
+    return;
+  }
   if(!initFirebase()){
     /* Sem a biblioteca do Firebase (sem internet, por exemplo), quem já
        tem login neste aparelho entra localmente, sem sincronizar — e o
@@ -6096,7 +6507,8 @@ function loginFirestore(email,senha){
     }
     return toast(firebaseProjectMismatch()
       ? "O projeto foi trocado: recarregue a página para conectar no projeto "+firebaseProjectId()+"."
-      : "A biblioteca do Firebase não carregou. Verifique a internet e recarregue a página.","err");
+      : ((typeof firebaseCargaErro!=="undefined"&&firebaseCargaErro)
+        || "A biblioteca do Firebase não carregou. Verifique a internet e toque em Entrar para tentar de novo."),"err");
   }
   ui.firebaseStatus="verificando"; updateDbLed();
   ui._senhaLogin=senha;
@@ -6133,10 +6545,20 @@ function loginFirestore(email,senha){
       toast("Não consegui entrar: "+fsErr(e),"err");
     });
 }
-var authWatching=false;
+var authWatching=false, authWatchCarregando=false;
 function watchAuth(){
-  if(authWatching) return;
-  if(!initFirebase()){ fbAuthPending=false; updateDbLed(); return; }
+  if(authWatching||authWatchCarregando) return;
+  if(!initFirebase()){
+    if(firebaseProjectMismatch()){ fbAuthPending=false; updateDbLed(); return; }
+    authWatchCarregando=true; fbAuthPending=true; updateDbLed();
+    garantirFirebase().then(function(){
+      authWatchCarregando=false; watchAuth();
+    }).catch(function(){
+      authWatchCarregando=false; fbAuthPending=false;
+      ui.firebaseStatus="sem-conexao"; updateDbLed();
+    });
+    return;
+  }
   authWatching=true;
   firebase.auth().onAuthStateChanged(function(user){
     fbAuthUser=user; fbAuthPending=false;
@@ -6222,12 +6644,41 @@ function handleAuthUser(user){
 }
 /* ---- Tempo real ---- */
 function stopListeners(){ fbUnsubs.forEach(function(u){try{u();}catch(e){}}); fbUnsubs=[];
+  if(typeof pararOuvintesIngressos==="function") pararOuvintesIngressos();
   fbServerOk=false; fbFromCache=false; fbListenerErrors={}; fbListenerError="";
   servidorCarregado={}; ui.configServidorConfirmada=false;
   clearTimeout(fbWaitTimer); }
-function scheduleRender(){
+/* 2.45: snapshot so redesenha se a tela atual usa aquela colecao.
+   Venda em outro aparelho nao remonta mais Usuarios/Configuracoes
+   de quem esta parado nelas; ao trocar de tela, renderiza fresco. */
+var RENDER_COLECAO_TELAS={
+  configuracoes:"*",
+  usuarios:"*",
+  eventos:["painel","vender","eventos","ingressos","clientes","portaria","relatorios","naoutilizados","config"],
+  lotes:["painel","vender","eventos","ingressos","portaria","relatorios"],
+  ingressos:["painel","vender","ingressos","clientes","portaria","relatorios","naoutilizados"],
+  clientes:["clientes","vender"],
+  checkins:["portaria"],
+  auditoria:["relatorios"],
+  creditos:["vender","naoutilizados"]
+};
+function telaAfetadaPorColecao(colecao,view){
+  var telas=RENDER_COLECAO_TELAS[colecao];
+  if(!telas) return true;
+  if(telas==="*") return true;
+  return telas.indexOf(view)>=0;
+}
+var renderColecoesPendentes={};
+function scheduleRender(colecao){
+  if(colecao) renderColecoesPendentes[colecao]=true;
   clearTimeout(fbRenderTimer);
   fbRenderTimer=setTimeout(function(){
+    var cols=Object.keys(renderColecoesPendentes);
+    if(cols.length&&me()&&!publicTicketFromHash()
+        &&!cols.some(function(c){return telaAfetadaPorColecao(c,ui.view);})){
+      renderColecoesPendentes={};
+      return;
+    }
     var a=document.activeElement;
     var digitando=a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)
       &&a.type!=="checkbox"&&a.type!=="radio";
@@ -6236,6 +6687,7 @@ function scheduleRender(){
       scheduleRenderRetry();
       return;
     }
+    renderColecoesPendentes={};
     capturarFormularioAtual();
     ui.restaurarRascunho=true;
     var rolagemY=window.scrollY||0, telaAntes=ui.view;
@@ -6260,14 +6712,21 @@ function markSynced(col,arr){
 /* Codigo de 6 digitos nos ingressos ja vendidos: atribuicao local
    (modo local) e migracao no Firestore ao abrir como administrador,
    sem invalidar o QR ja entregue. */
-function atribuirCodigo6Faltantes(){
+function atribuirCodigo6Faltantes(apenasCarregados){
   var usados={}, vistos={}, alterados=[];
+  function noEscopo(t){
+    return !apenasCarregados
+      ||(typeof escopoEventoCarregado==="function"
+        &&escopoEventoCarregado(t.eventoId));
+  }
   state.tickets.forEach(function(t){
+    if(!noEscopo(t)) return;
     if(!codigo6Valido(t.codigo6)) return;
     usados[t.eventoId]=usados[t.eventoId]||{};
     usados[t.eventoId][t.codigo6]=true;
   });
   state.tickets.forEach(function(t){
+    if(!noEscopo(t)) return;
     vistos[t.eventoId]=vistos[t.eventoId]||{};
     if(codigo6Valido(t.codigo6)&&!vistos[t.eventoId][t.codigo6]){
       vistos[t.eventoId][t.codigo6]=true; return;
@@ -6333,22 +6792,35 @@ function repararLotesLegadosAdmin(){
   var sujos=lotesRawServidor.filter(function(b){
     return loteSujo(b)||loteVendidosDivergem(b); });
   if(!sujos.length){
-    /* Sem ingressos ainda nao da para descartar divergencia:
-       espera o listener de ingressos chamar de novo. */
-    if(ouveIngressos&&!ingressosServidorOk) return;
+    /* Sem os ingressos dos eventos ativos ainda nao da para
+       descartar divergencia neles: espera o listener chamar. */
+    if(ouveIngressos&&ingressosEscopo.ativosConhecidos
+        &&ingressosEscopo.ativosConhecidos.some(function(id){
+          return !ingressosEscopo.servidor[id]; })) return;
     reparoLotesSessao=true; return;
   }
   var reparaveis=sujos.filter(function(b){
     return typeof b.eventoId==="string"
       &&/^[A-Za-z0-9_-]{1,80}$/.test(b.eventoId); });
-  /* Contador faltante sai dos ingressos: espera eles chegarem do
-     servidor antes de gravar (sem marcar a sessao como feita). */
-  var precisaIngressos=reparaveis.some(function(b){
-    return ALL_TYPES.some(function(tp){ return b["vendidos_"+tp]==null; }); });
-  if(precisaIngressos&&ouveIngressos&&!ingressosServidorOk) return;
+  /* Contador faltante sai dos ingressos DAQUELE evento: lote de
+     evento fora do escopo carregado espera o historico dele ser
+     aberto (sem marcar a sessao como feita). Lote sujo com
+     contador presente repara sem recalcular nada. */
+  var aguardandoEscopo=false;
+  reparaveis=reparaveis.filter(function(b){
+    var faltaContador=ALL_TYPES.some(function(tp){
+      return b["vendidos_"+tp]==null; });
+    if(faltaContador&&!escopoEventoServidorCarregado(b.eventoId)){
+      aguardandoEscopo=true; return false;
+    }
+    return true;
+  });
+  if(!reparaveis.length) return;
   /* Uma vez por sessao, mesmo se falhar: nada de loop de escrita a
-     cada aviso do listener. Recarregar a pagina tenta de novo. */
-  reparoLotesSessao=true;
+     cada aviso do listener. Recarregar a pagina tenta de novo.
+     Com lote aguardando escopo, a sessao nao fecha: abrir o
+     historico dele chama o reparo de novo. */
+  if(!aguardandoEscopo) reparoLotesSessao=true;
   if(!reparaveis.length){
     toast("Há lote antigo com defeito que o sistema não consegue regularizar sozinho (evento do lote inválido). Confira os lotes em Eventos.","err");
     return;
@@ -6370,7 +6842,7 @@ function repararLotesLegadosAdmin(){
         if(typeof atual.eventoId!=="string"
           ||!/^[A-Za-z0-9_-]{1,80}$/.test(atual.eventoId))
           throw new Error("LOTE_EVENTO_INVALIDO");
-        tx.set(ref,loteDoc(atual,true,ingressosServidorOk));
+        tx.set(ref,loteDoc(atual,true,escopoEventoServidorCarregado(atual.eventoId)));
         return true;
       });
     }).then(function(fez){ if(fez) feitos++; })
@@ -6412,8 +6884,12 @@ function garantirCodigo6Um(t,tentativa){
   }).catch(function(){ if(!codigo6Valido(t.codigo6)) delete t.codigo6; });
 }
 function garantirCodigo6Ingressos(tickets){
-  var faltando=(tickets||[]).filter(function(t){return t&&!codigo6Valido(t.codigo6);});
-  if(!faltando.length) return Promise.resolve(true);
+  var lista=(tickets||[]).filter(Boolean);
+  var faltando=lista.filter(function(t){return !codigo6Valido(t.codigo6);});
+  var publicoPendente=(typeof fsMode==="function"&&fsMode()&&isAdmin())
+    ? lista.filter(function(t){ return !marcaPublicoValida(t); }) : [];
+  if(!faltando.length&&!publicoPendente.length)
+    return Promise.resolve(true);
   if(!fsMode()){
     atribuirCodigo6Faltantes(); save(false);
     return Promise.resolve(faltando.every(function(t){return codigo6Valido(t.codigo6);}));
@@ -6422,9 +6898,18 @@ function garantirCodigo6Ingressos(tickets){
   faltando.forEach(function(t){
     cadeia=cadeia.then(function(){ return garantirCodigo6Um(t); });
   });
+  /* Ao ver/imprimir/compartilhar: publico apagado/mudado fora do
+     sistema e recriado aqui (marca fresca nao le nada). */
+  lista.forEach(function(t){
+    cadeia=cadeia.then(function(){ return revalidarPublicoIngresso(t); });
+  });
   return cadeia.then(function(){
     return faltando.every(function(t){return codigo6Valido(t.codigo6);});
   });
+}
+function garantirAoCompartilhar(id){
+  var t=state.tickets.find(function(x){return x.id===id;});
+  if(t) garantirCodigo6Ingressos([t]);
 }
 var migrandoCodigo6=false, migracaoCodigo6Avisada=false, migracaoCodigo6Tentada=false;
 function migrarCodigo6Admin(){
@@ -6434,7 +6919,7 @@ function migrarCodigo6Admin(){
   if(!servidorCarregado.eventos||!servidorCarregado.ingressos) return;
   var antes={};
   state.tickets.forEach(function(t){ antes[t.id]=t.codigo6||""; });
-  var alterados=atribuirCodigo6Faltantes();
+  var alterados=atribuirCodigo6Faltantes(true);
   var chaveFlag="bilheteria_codigo6_reservas_"+firebaseProjectId();
   var garantirReservas=false;
   /* Conferir reserva de todos rele 1 documento por ingresso:
@@ -6485,7 +6970,9 @@ function migrarCodigo6Admin(){
   if(garantirReservas){
     cadeia=cadeia.then(function(){
       var comCodigo=state.tickets.filter(function(t){
-        return codigo6Valido(t.codigo6)&&alterados.indexOf(t)<0; });
+        return codigo6Valido(t.codigo6)&&alterados.indexOf(t)<0
+          &&escopoEventoCarregado(t.eventoId)
+          &&!marcaReservaValida(t); });
       var semReserva=[], sub=Promise.resolve();
       /* Conferencia das reservas em grupos de 10 leituras (nunca N
          gets de uma vez). */
@@ -6494,7 +6981,10 @@ function migrarCodigo6Admin(){
           sub=sub.then(function(){
             return Promise.all(parte.map(function(t){
               return fbDb.collection("codigos6").doc(reservaCodigo6Id(t)).get()
-                .then(function(r){ if(!r.exists) semReserva.push(t); })
+                .then(function(r){
+                  if(!r.exists) semReserva.push(t);
+                  else marcarReservaConferida(t);
+                })
                 .catch(function(){ reservasFalhas++; });
             }));
           });
@@ -6523,21 +7013,29 @@ function migrarCodigo6Admin(){
             });
           })(semReserva.slice(m,m+10));
         }
-        return sub2;
+        return sub2.then(function(){
+          if(!reservasFalhas) semReserva.forEach(marcarReservaConferida);
+          persistirMarcasRegularizacao();
+        });
       });
     });
   }
   cadeia.then(function(){
     migrandoCodigo6=false;
-    if(!falhas.length&&!reservasFalhas){
+    if(!falhas.length&&!reservasFalhas&&escopoTodosCarregado()){
+      /* 2.45: so fecha a conferencia de reservas com o historico
+         completo; rodada so dos ativos nao aposenta o resto. */
       try{ localStorage.setItem(chaveFlag,"1"); }catch(e){}
     }
     /* So desfaz localmente o numero de quem nao commitou. */
     falhas.forEach(function(f){
       if(antes[f.t.id]) f.t.codigo6=antes[f.t.id]; else delete f.t.codigo6;
     });
+    feitos.forEach(function(t){
+      marcarReservaConferida(t); marcarPublicoConferido(t); });
+    if(feitos.length) persistirMarcasRegularizacao();
     if(feitos.length){
-      save(false); scheduleRender();
+      save(false); scheduleRender("ingressos");
       toast(feitos.length+" ingresso(s) já vendido(s) ganharam o código de 6 dígitos. O QR antigo continua valendo.");
     }
     if(falhas.length||reservasFalhas){
@@ -6631,6 +7129,94 @@ function gravarOpsChunk10(ops){
   }
   return cadeia.then(function(){ return {feitos:feitos,falhas:falhas}; });
 }
+/* 2.45: marca local por ingresso ja conferido (publico/reserva).
+   A varredura diaria (trava 1x/24h mantida, chave estavel) pula a
+   leitura de quem foi conferido ha menos de 30 dias e nao mudou
+   (hash do documento publico); ingresso que muda (check-in,
+   cancelamento, devolucao, evento editado) muda o hash e
+   revalida. Ao ver/imprimir/compartilhar, revalida na hora quem
+   esta sem marca vencida/mudado: publico apagado fora do sistema
+   e recriado ai ou na revalidacao de 30 dias. A varredura so
+   olha o escopo carregado (ativos/historico aberto), nunca forca
+   baixar o historico inteiro. */
+var MARCA_REGULARIZACAO_MS=30*24*3600*1000;
+var marcasRegCache=null, marcasRegChaveCache="";
+function marcasRegularizacaoChave(){
+  return "bilheteria_regularizacao_marcas_"+firebaseProjectId()+"_"+
+    (fbAuthUser?fbAuthUser.uid:"");
+}
+function marcasRegularizacao(){
+  var chave=marcasRegularizacaoChave();
+  if(marcasRegCache&&marcasRegChaveCache===chave) return marcasRegCache;
+  try{ marcasRegCache=JSON.parse(localStorage.getItem(chave)||"{}")||{}; }
+  catch(e){ marcasRegCache={}; }
+  marcasRegChaveCache=chave;
+  return marcasRegCache;
+}
+function persistirMarcasRegularizacao(){
+  try{ localStorage.setItem(marcasRegularizacaoChave(),
+    JSON.stringify(marcasRegularizacao())); }catch(e){}
+}
+function hashTextoSimples(s){
+  var h=5381, str=String(s||"");
+  for(var i=0;i<str.length;i++) h=((h<<5)+h+str.charCodeAt(i))|0;
+  return (h>>>0).toString(16);
+}
+function hashPublicoIngresso(t){
+  var d=publicDoc(t); delete d.atualizadoEm;
+  return hashTextoSimples(JSON.stringify(d));
+}
+function marcaConferidaValida(quando,hashEsperado,hashMarca,agora){
+  return !!(quando&&hashEsperado&&hashMarca===hashEsperado
+    &&(agora||Date.now())-quando<MARCA_REGULARIZACAO_MS
+    &&quando<=(agora||Date.now())+5*60*1000);
+}
+function marcaPublicoValida(t,agora){
+  if(!t||!t.id) return false;
+  var m=marcasRegularizacao()[t.id];
+  return !!m&&marcaConferidaValida(m.p,hashPublicoIngresso(t),m.h,agora);
+}
+function marcarPublicoConferido(t){
+  if(!t||!t.id) return;
+  var marcas=marcasRegularizacao(), m=marcas[t.id]||{};
+  m.p=Date.now(); m.h=hashPublicoIngresso(t);
+  marcas[t.id]=m;
+}
+function marcaReservaValida(t,agora){
+  if(!t||!t.id||!codigo6Valido(t.codigo6)) return false;
+  var m=marcasRegularizacao()[t.id];
+  return !!m&&marcaConferidaValida(m.r,t.eventoId+"_"+t.codigo6,m.c,agora);
+}
+function marcarReservaConferida(t){
+  if(!t||!t.id) return;
+  var marcas=marcasRegularizacao(), m=marcas[t.id]||{};
+  m.r=Date.now(); m.c=t.eventoId+"_"+t.codigo6;
+  marcas[t.id]=m;
+}
+/* Revalida/recría o publico de UM ingresso ao usar (admin). */
+function revalidarPublicoIngresso(t){
+  if(!fsMode()||!isAdmin()||!t
+      ||!/^[A-Za-z0-9_-]{1,200}$/.test(t.token||"")
+      ||marcaPublicoValida(t))
+    return Promise.resolve(true);
+  return fbDb.collection("ingressosPublicos").doc(t.token).get()
+  .then(function(snap){
+    var clean=publicDoc(t);
+    if(snap.exists){
+      var atual=snap.data(), copia=Object.assign({},clean);
+      copia.atualizadoEm=atual.atualizadoEm;
+      if(!docDifere(atual,copia)){
+        marcarPublicoConferido(t); persistirMarcasRegularizacao();
+        return true;
+      }
+    }
+    return fbDb.collection("ingressosPublicos").doc(t.token).set(clean)
+      .then(function(){
+        marcarPublicoConferido(t); persistirMarcasRegularizacao();
+        return true;
+      });
+  }).catch(function(){ return false; });
+}
 function regularizarLegadosAdmin(){
   if(!fbDb||!fbAuthUser||!isAdmin()||!fsMode()||regularizandoLegados) return;
   /* So comeca a rodada completa com todas as secoes vindas do
@@ -6691,8 +7277,11 @@ function regularizarLegadosAdmin(){
   });
   secao("publicos",!!rawServidor.ingressos&&!!rawServidor.eventos,function(){
     var tickets=state.tickets.filter(function(t){
-      return /^[A-Za-z0-9_-]{1,200}$/.test(t.token||""); });
+      return /^[A-Za-z0-9_-]{1,200}$/.test(t.token||"")
+        &&escopoEventoCarregado(t.eventoId)
+        &&!marcaPublicoValida(t); });
     var ops=[], cadeia=Promise.resolve(), falhasLeitura=0;
+    var conferidosSemOp=[];
     for(var i=0;i<tickets.length;i+=10){
       (function(parte){
         cadeia=cadeia.then(function(){
@@ -6700,11 +7289,12 @@ function regularizarLegadosAdmin(){
             return fbDb.collection("ingressosPublicos").doc(t.token).get()
               .then(function(snap){
                 var clean=publicDoc(t);
-                if(!snap.exists){ ops.push({col:"ingressosPublicos",id:t.token,data:clean}); return; }
+                if(!snap.exists){ ops.push({col:"ingressosPublicos",id:t.token,data:clean,ticket:t}); return; }
                 var atual=snap.data(), copia=Object.assign({},clean);
                 copia.atualizadoEm=atual.atualizadoEm;
                 if(docDifere(atual,copia))
-                  ops.push({col:"ingressosPublicos",id:t.token,data:clean});
+                  ops.push({col:"ingressosPublicos",id:t.token,data:clean,ticket:t});
+                else conferidosSemOp.push(t);
               }).catch(function(){ falhasLeitura++; });
           }));
         });
@@ -6712,6 +7302,10 @@ function regularizarLegadosAdmin(){
     }
     return cadeia.then(function(){
       return gravarOpsChunk10(ops).then(function(r){
+        conferidosSemOp.forEach(marcarPublicoConferido);
+        if(!r.falhas) ops.forEach(function(op){
+          marcarPublicoConferido(op.ticket); });
+        persistirMarcasRegularizacao();
         r.falhas+=falhasLeitura; return r;
       });
     });
@@ -6744,6 +7338,335 @@ function regularizarLegadosAdmin(){
       toast(totalFalhas+" registro(s) antigo(s) não puderam ser regularizados agora. O sistema tenta de novo sozinho depois das 5h; nada foi apagado.","err");
   });
 }
+
+/* ============ Ingressos por escopo (2.45) ============
+   Abertura NAO assina mais a colecao inteira de ingressos:
+   administrador/porteiro (quem as regras 3.2 deixam listar:
+   administrador, verTodasVendas, checkin, buscarIngresso ou
+   comissoes) ouvem so os eventos ATIVOS (abertas/encerradas, a
+   mesma definicao do Painel), um listener where eventoId== por
+   evento. Historico entra sob demanda, com cache por evento/
+   escopo nesta sessao: Relatorios, Ingressos/Vendas ao escolher
+   encerrado/cancelado/Todos, Nao utilizados (passados) e
+   Clientes (estatistica/historico). Trocar de evento nao rele o
+   ja carregado. Vendedor continua so com as proprias vendas
+   (where vendedorId==), que ja cobrem todos os eventos dele.
+   Venda/check-in novos entram pelo listener do evento ativo e
+   pela insercao local de sempre, sem recarregar nada.
+   Consultas where eventoId== sao aceitas pelas regras 3.2 para
+   esses papeis (allow list); vendedor sem essas permissoes nao
+   recebe consulta por evento, so a dele. */
+var ingressosEscopo={carregados:{},servidor:{},carregando:{},
+  ouvintes:{},erros:{},todos:false,proprias:false,modo:"",
+  ativosConhecidos:null,geracao:0};
+function podeListarIngressos(){
+  return !!(me()&&(isAdmin()||can("verTodasVendas")||can("checkin")
+    ||can("buscarIngresso")||can("comissoes")));
+}
+function eventosAtivosDe(lista){
+  return (lista||[]).filter(eventoAtivo);
+}
+function eventosPassados(){
+  return state.events.filter(function(e){ return eventoJaPassou(e); });
+}
+function escopoEventoCarregado(eventoId){
+  if(typeof fsMode!=="function"||!fsMode()) return true;
+  return !!(ingressosEscopo.todos||ingressosEscopo.proprias
+    ||ingressosEscopo.carregados[eventoId]);
+}
+function escopoEventoServidorCarregado(eventoId){
+  if(typeof fsMode!=="function"||!fsMode()) return true;
+  return !!(ingressosEscopo.todos||ingressosEscopo.proprias
+    ||ingressosEscopo.servidor[eventoId]);
+}
+function escopoPassadosCarregado(){
+  if(typeof fsMode!=="function"||!fsMode()) return true;
+  if(ingressosEscopo.todos||ingressosEscopo.proprias) return true;
+  return eventosPassados().every(function(e){
+    return !!ingressosEscopo.carregados[e.id]; });
+}
+function escopoTodosCarregado(){
+  if(typeof fsMode!=="function"||!fsMode()) return true;
+  return !!(ingressosEscopo.todos||ingressosEscopo.proprias);
+}
+function aplicarPrivacidadePorteiro(lista){
+  var u=me();
+  if(u&&u.perfil==="porteiro"&&!can("verTodasVendas")&&!can("comissoes"))
+    (lista||[]).forEach(function(t){
+      delete t.valor; delete t.email; delete t.clienteId;
+      delete t.vendedorId; delete t.vendedorNome;
+      delete t.comissaoTipo; delete t.comissaoTaxa;
+      delete t.comissaoValor; delete t.comissaoPaga;
+      delete t.comissaoPagaEm; delete t.comissaoPagaPor;
+    });
+  return lista;
+}
+/* Substitui os ingressos de UM evento no cache, preservando os
+   dos outros escopos ja carregados (e objetos em uso). */
+function mesclarIngressosEvento(atual,novos,eventoId){
+  var outros=(atual||[]).filter(function(t){
+    return t&&t.eventoId!==eventoId; });
+  return outros.concat(novos||[]);
+}
+function registrarIngressosEvento(novosCrus,eventoId,doServidor){
+  var crus=novosCrus||[];
+  if(doServidor){
+    ingressosEscopo.carregados[eventoId]=true;
+    ingressosEscopo.servidor[eventoId]=true;
+    delete ingressosEscopo.erros[eventoId];
+    var rawNovos=crus.map(function(o){
+      try{ return JSON.parse(JSON.stringify(o)); }catch(e){ return o; } });
+    rawServidor.ingressos=mesclarIngressosEvento(
+      rawServidor.ingressos||[],rawNovos,eventoId);
+  }
+  state.tickets=mesclarIngressosEvento(state.tickets,
+    aplicarPrivacidadePorteiro(crus.slice()),eventoId);
+  atualizarIngressosServidorOk();
+}
+function atualizarIngressosServidorOk(){
+  var ativos=ingressosEscopo.ativosConhecidos;
+  if(ingressosEscopo.todos||ingressosEscopo.proprias){
+    ingressosServidorOk=true; servidorCarregado.ingressos=true; return;
+  }
+  if(ativos&&ativos.every(function(id){
+      return !!ingressosEscopo.servidor[id]; })){
+    ingressosServidorOk=true; servidorCarregado.ingressos=true;
+    if(!rawServidor.ingressos) rawServidor.ingressos=[];
+  }
+}
+function chaveAtivosCache(){
+  return "bilheteriaVipEventosAtivos_"+firebaseProjectId()+"_"+
+    (fbAuthUser?fbAuthUser.uid:"");
+}
+function lerAtivosCache(){
+  try{
+    var v=JSON.parse(localStorage.getItem(chaveAtivosCache())||"[]");
+    if(Array.isArray(v)) return v.filter(function(id){
+      return typeof id==="string"&&/^[A-Za-z0-9_-]{1,80}$/.test(id); });
+  }catch(e){}
+  return [];
+}
+function salvarAtivosCache(ids){
+  try{ localStorage.setItem(chaveAtivosCache(),JSON.stringify(ids)); }
+  catch(e){}
+}
+function ouvirIngressosEvento(eventoId){
+  if(!fbDb||ingressosEscopo.ouvintes[eventoId]) return;
+  var geracao=ingressosEscopo.geracao;
+  ingressosEscopo.ouvintes[eventoId]=fbDb.collection("ingressos")
+    .where("eventoId","==",eventoId)
+    .onSnapshot({includeMetadataChanges:true},function(snap){
+      if(geracao!==ingressosEscopo.geracao) return;
+      var md=snap.metadata||{};
+      if(!md.fromCache){
+        servidorCarregado.ingressos=servidorCarregado.ingressos||false;
+        delete fbListenerErrors.ingressos;
+        fbListenerError=Object.keys(fbListenerErrors).length
+          ? fbListenerErrors[Object.keys(fbListenerErrors)[0]] : "";
+      }
+      if(!md.fromCache&&!md.hasPendingWrites){
+        fbServerOk=!fbListenerError; fbEverServerOk=true; fbFromCache=false;
+        state.syncedFirestore=true;
+        if(ui.firebaseStatus!=="regras-ok") ui.firebaseStatus="regras-ok";
+      }else if(md.fromCache&&!md.hasPendingWrites){
+        fbFromCache=true;
+        if(fbEverServerOk) fbServerOk=false;
+      }
+      updateDbLed();
+      registrarIngressosEvento(snapToArray(snap),eventoId,!md.fromCache);
+      save(false);
+      migrarCodigo6Admin(); regularizarLegadosAdmin();
+      var mudou=!snap.docChanges||snap.docChanges().length>0;
+      if(mudou) scheduleRender("ingressos");
+    },function(e){
+      if(geracao!==ingressosEscopo.geracao) return;
+      console.warn("ingressos/"+eventoId,e&&e.message);
+      fbListenerErrors.ingressos=(e&&e.code)||"erro de sincronização";
+      fbListenerError=fbListenerErrors.ingressos;
+      fbServerOk=false;
+      if(/permission-denied/.test((e&&e.code)||""))
+        ui.firebaseStatus="regras-faltando";
+      updateDbLed();
+    });
+}
+function reconciliarIngressosAtivos(){
+  if(ingressosEscopo.modo!=="ativos"||!fbDb) return;
+  var ativos=eventosAtivos().map(function(e){ return e.id; });
+  ingressosEscopo.ativosConhecidos=ativos.slice();
+  salvarAtivosCache(ativos);
+  ativos.forEach(ouvirIngressosEvento);
+  Object.keys(ingressosEscopo.ouvintes).forEach(function(id){
+    if(ativos.indexOf(id)>=0) return;
+    try{ ingressosEscopo.ouvintes[id](); }catch(e){}
+    delete ingressosEscopo.ouvintes[id];
+    /* Saiu dos ativos: o cache fica na tela, mas nao conta como
+       historico carregado; abrir Relatorios/Nao utilizados dele
+       busca a versao do servidor uma vez. */
+    if(!ingressosEscopo.todos){
+      delete ingressosEscopo.carregados[id];
+      delete ingressosEscopo.servidor[id];
+    }
+  });
+  atualizarIngressosServidorOk();
+}
+function pararOuvintesIngressos(){
+  Object.keys(ingressosEscopo.ouvintes).forEach(function(id){
+    try{ ingressosEscopo.ouvintes[id](); }catch(e){}
+  });
+  ingressosEscopo={carregados:{},servidor:{},carregando:{},
+    ouvintes:{},erros:{},todos:false,proprias:false,modo:"",
+    ativosConhecidos:null,geracao:ingressosEscopo.geracao+1};
+  ingressosServidorOk=false;
+  if(typeof rawServidor!=="undefined") delete rawServidor.ingressos;
+}
+/* Carrega um escopo sob demanda (cache da sessao). escopo:
+   "todos" | "passados" | "ativos" | id do evento. Resolve true
+   se o escopo esta completo; false com erro guardado para o
+   aviso com Tentar de novo (nunca finge numero completo). */
+function carregarIngressosEscopo(escopo,forcar){
+  if(!fsMode()) return Promise.resolve(true);
+  if(ingressosEscopo.proprias) return Promise.resolve(true);
+  if(!podeListarIngressos()) return Promise.resolve(false);
+  if(escopo==="ativos"){
+    reconciliarIngressosAtivos();
+    return Promise.resolve(true);
+  }
+  if(escopo==="todos"&&ingressosEscopo.todos)
+    return Promise.resolve(true);
+  if(escopo==="passados"&&escopoPassadosCarregado())
+    return Promise.resolve(true);
+  if(escopo!=="todos"&&escopo!=="passados"
+      &&ingressosEscopo.carregados[escopo])
+    return Promise.resolve(true);
+  if(ingressosEscopo.carregando[escopo])
+    return ingressosEscopo.carregando[escopo];
+  /* Erro nao vira loop: so tenta de novo pelo botao Tentar de
+     novo (ou acao que pede de proposito), nunca a cada render. */
+  if(ingressosEscopo.erros[escopo]&&!forcar)
+    return Promise.resolve(false);
+  delete ingressosEscopo.erros[escopo];
+  var geracao=ingressosEscopo.geracao;
+  var trabalho;
+  if(escopo==="todos"){
+    /* Todos de uma vez (inclui ingresso orfao de evento removido,
+       que consulta por evento nao acharia): so quando o operador
+       abre Todos/Clientes/backup, uma vez por sessao. */
+    trabalho=fbDb.collection("ingressos").get({source:"server"})
+    .then(function(snap){
+      if(geracao!==ingressosEscopo.geracao) return false;
+      var crus=snapToArray(snap);
+      rawServidor.ingressos=crus.map(function(o){
+        try{ return JSON.parse(JSON.stringify(o)); }catch(e){ return o; } });
+      state.tickets=aplicarPrivacidadePorteiro(crus);
+      ingressosEscopo.todos=true;
+      state.events.forEach(function(e){
+        ingressosEscopo.carregados[e.id]=true;
+        ingressosEscopo.servidor[e.id]=true;
+      });
+      atualizarIngressosServidorOk();
+      return true;
+    });
+  }else{
+    var ids=escopo==="passados"
+      ? eventosPassados().map(function(e){ return e.id; })
+          .filter(function(id){ return !ingressosEscopo.carregados[id]; })
+      : [escopo];
+    trabalho=Promise.all(ids.map(function(id){
+      return fbDb.collection("ingressos").where("eventoId","==",id)
+        .get({source:"server"}).then(function(snap){
+          if(geracao!==ingressosEscopo.geracao) return;
+          registrarIngressosEvento(snapToArray(snap),id,true);
+        });
+    })).then(function(){ return geracao===ingressosEscopo.geracao; });
+  }
+  var p=trabalho.then(function(ok){
+    if(ok&&geracao===ingressosEscopo.geracao){
+      save(false);
+      if(typeof repararLotesLegadosAdmin==="function")
+        repararLotesLegadosAdmin();
+      migrarCodigo6Admin(); regularizarLegadosAdmin();
+      scheduleRender("ingressos");
+    }
+    return !!ok;
+  }).catch(function(e){
+    if(geracao===ingressosEscopo.geracao){
+      ingressosEscopo.erros[escopo]=fsErr(e);
+      toast("Não consegui carregar o histórico de ingressos agora: "+
+        fsErr(e)+" Os números desta tela podem estar incompletos; toque em Tentar de novo.","err");
+      scheduleRender("ingressos");
+    }
+    return false;
+  });
+  ingressosEscopo.carregando[escopo]=p;
+  p.then(function(){
+    if(ingressosEscopo.carregando[escopo]===p)
+      delete ingressosEscopo.carregando[escopo];
+  });
+  return p;
+}
+function escopoNecessarioTela(){
+  if(ui.view==="relatorios") return escopoRelatorioAtual();
+  if(ui.view==="ingressos") return ui.ticketEvent||"todos";
+  if(ui.view==="clientes") return can("clientes")?"todos":null;
+  if(ui.view==="naoutilizados") return "passados";
+  if(ui.view==="portaria"){
+    var e=eventById(ui.portariaEventId);
+    return e&&!eventoAtivo(e)?e.id:null;
+  }
+  return null;
+}
+function garantirEscopoTela(){
+  var escopo=escopoNecessarioTela();
+  if(escopo&&fsMode()) carregarIngressosEscopo(escopo);
+  return escopo;
+}
+function tentarCarregarEscopoAtual(){
+  var escopo=escopoNecessarioTela();
+  if(escopo){
+    delete ingressosEscopo.erros[escopo];
+    carregarIngressosEscopo(escopo,true);
+  }
+  render();
+}
+function escopoIngressosBannerHtml(escopo){
+  if(!escopo||!fsMode()||ingressosEscopo.proprias
+      ||!podeListarIngressos()) return "";
+  var completo=escopo==="todos"?ingressosEscopo.todos
+    :escopo==="passados"?escopoPassadosCarregado()
+    :escopo==="ativos"?true
+    :!!ingressosEscopo.carregados[escopo];
+  if(completo) return "";
+  if(ingressosEscopo.erros[escopo])
+    return '<div class="notice" style="margin-bottom:14px"><span class="dot"></span><div>'+
+      '<b>Histórico de ingressos não carregou:</b> <span class="muted">'+
+      esc(ingressosEscopo.erros[escopo])+
+      ' Os números abaixo podem estar incompletos.</span>'+
+      '<div class="row" style="margin-top:8px"><button class="btn small primary" onclick="tentarCarregarEscopoAtual()">Tentar de novo</button></div></div></div>';
+  return '<div class="notice" style="margin-bottom:14px" role="status"><span class="dot"></span><div>'+
+    '<b>Carregando o histórico de ingressos...</b> <span class="muted">'+
+    'A abertura do sistema traz só os eventos ativos; este histórico '+
+    'carrega agora, uma vez, e fica guardado nesta sessão.</span></div></div>';
+}
+/* Consulta direta de 1 ingresso (portaria de outro evento, QR ou
+   codigo de evento nao carregado): le so o documento achado e
+   entra no cache, sem baixar o evento inteiro. */
+function consultarIngressosDireto(campo,valor,limite){
+  if(!fsMode()||!podeListarIngressos()||!valor)
+    return Promise.resolve([]);
+  return fbDb.collection("ingressos").where(campo,"==",valor)
+    .limit(limite||12).get().then(function(snap){
+      var crus=snapToArray(snap);
+      crus.forEach(function(t){
+        state.tickets=state.tickets.filter(function(x){
+          return x.id!==t.id; });
+        state.tickets.push(aplicarPrivacidadePorteiro([t])[0]);
+      });
+      if(crus.length) save(false);
+      return crus.map(function(t){
+        return state.tickets.find(function(x){ return x.id===t.id; });
+      }).filter(Boolean);
+    }).catch(function(){ return []; });
+}
 function startListeners(){
   if(!fbDb || !fbAuthUser) return;
   stopListeners();
@@ -6772,7 +7695,9 @@ function startListeners(){
         if(fbEverServerOk) fbServerOk=false;
       }
       updateDbLed();
-      apply(snap); scheduleRender();
+      apply(snap);
+      var mudou=!snap.docChanges||snap.docChanges().length>0;
+      if(mudou) scheduleRender(col);
     },function(e){
       console.warn(col,e&&e.message);
       fbListenerErrors[col]=(e&&e.code)||"erro de sincronização";
@@ -6805,7 +7730,7 @@ function startListeners(){
     }
     migrateDesign();
     lastSynced.configuracoes={geral:JSON.stringify(configDoc())};
-    try{localStorage.setItem(LS_KEY,JSON.stringify(state));}catch(e){}
+    save(false);
     regularizarLegadosAdmin();
   });
   on("eventos",fbDb.collection("eventos"),function(snap){
@@ -6813,6 +7738,7 @@ function startListeners(){
     if(!(snap.metadata&&snap.metadata.fromCache))
       rawServidor.eventos=JSON.parse(JSON.stringify(arr));
     state.events=arr; markSynced("eventos",state.events); save(false);
+    reconciliarIngressosAtivos();
     migrarCodigo6Admin(); regularizarLegadosAdmin(); });
   on("lotes",fbDb.collection("lotes"),function(snap){
     var crus=snapToArray(snap);
@@ -6825,27 +7751,34 @@ function startListeners(){
     }
     state.batches=crus.map(normalizeBatch); markSynced("lotes",state.batches); save(false);
     repararLotesLegadosAdmin(); regularizarLegadosAdmin(); });
-  if(u && (can("verTodasVendas")||can("checkin")||can("buscarIngresso")||can("comissoes")))
-    on("ingressos",fbDb.collection("ingressos"),function(snap){
-      if(!(snap.metadata&&snap.metadata.fromCache)) ingressosServidorOk=true;
-      state.tickets=snapToArray(snap);
-      /* Portaria sem ver todas/comissoes: tira da memoria/cache o que
-         ela nao usa (valor, comissao, e-mail, vendedor). CPF fica
-         mascarado na tela e e necessario para a busca. */
-      if(u.perfil==="porteiro"&&!can("verTodasVendas")&&!can("comissoes"))
-        state.tickets.forEach(function(t){
-          delete t.valor; delete t.email; delete t.clienteId;
-          delete t.vendedorId; delete t.vendedorNome;
-          delete t.comissaoTipo; delete t.comissaoTaxa;
-          delete t.comissaoValor; delete t.comissaoPaga;
-          delete t.comissaoPagaEm; delete t.comissaoPagaPor;
-        });
-      if(!(snap.metadata&&snap.metadata.fromCache))
-        rawServidor.ingressos=JSON.parse(JSON.stringify(state.tickets));
-      save(false); migrarCodigo6Admin(); regularizarLegadosAdmin(); });
-  else if(u && can("verPropriasVendas"))
+  if(u && podeListarIngressos()){
+    /* 2.45: so eventos ativos na abertura. Os ids ativos da
+       sessao anterior comecam a ouvir em paralelo com os outros
+       listeners; quando os eventos chegam, reconcilia (entra
+       ativo novo, sai quem encerrou). */
+    ingressosEscopo.modo="ativos";
+    ingressosEscopo.ativosConhecidos=lerAtivosCache();
+    ingressosEscopo.ativosConhecidos.forEach(ouvirIngressosEvento);
+    atualizarIngressosServidorOk();
+  }else if(u && can("verPropriasVendas")){
+    ingressosEscopo.modo="proprias";
     on("ingressos",fbDb.collection("ingressos").where("vendedorId","==",fbAuthUser.uid),
-      function(snap){ state.tickets=snapToArray(snap); save(false); });
+      function(snap){
+        state.tickets=snapToArray(snap);
+        if(!(snap.metadata&&snap.metadata.fromCache)){
+          ingressosEscopo.proprias=true;
+          ingressosEscopo.todos=true;
+          atualizarIngressosServidorOk();
+        }
+        save(false);
+      });
+  }else if(u){
+    /* Sem permissao de ler ingresso: nao mantem cache de outra
+       sessao na memoria (relatorios sozinho nao lista ingresso
+       nas regras 3.2). */
+    ingressosEscopo.modo="sem-acesso";
+    state.tickets=[];
+  }
   if(u && (can("checkin")||can("verContador")||can("relatorios")||can("verTodasVendas")))
     on("checkins",fbDb.collection("checkins").orderBy("quando","desc").limit(50),
       function(snap){ state.checkins=snapToArray(snap); save(false); });
@@ -6871,11 +7804,11 @@ function startListeners(){
   if(u && (isAdmin()||can("relatorios")||can("configuracoes")||can("vender")))
     fbUnsubs.push(fbDb.collection("creditos").onSnapshot(function(snap){
       ui.creditosSemRegras=false;
-      state.credits=snapToArray(snap); save(false); scheduleRender();
+      state.credits=snapToArray(snap); save(false); scheduleRender("creditos");
     },function(e){
       console.warn("creditos",e&&e.message);
       if(/permission-denied/.test((e&&e.code)||"")){
-        ui.creditosSemRegras=true; scheduleRender();
+        ui.creditosSemRegras=true; scheduleRender("creditos");
       }
     }));
   else if(u) state.credits=[];
@@ -6997,7 +7930,7 @@ function fsDiffSync(force){
                 if(a) a.sincronizado=true;
               }
             });
-            try{localStorage.setItem(LS_KEY,JSON.stringify(state));}catch(e){}
+            agendarSaveLocal();
           }).catch(function(e){
             if(!primeiroErro) primeiroErro=e;
           });
@@ -7080,14 +8013,14 @@ function prepararVendaServidor(ev,batch,tipo,qtdVenda){
     /* Contador faltante sai dos ingressos carregados: sem a lista
        do servidor, regularizar poderia rebaixar o contador. */
     if(ALL_TYPES.some(function(tp){ return raw["vendidos_"+tp]==null; })
-        &&!ingressosServidorOk)
+        &&!escopoEventoServidorCarregado(ev.id))
       throw new Error("Este lote antigo está sem contador no banco e os ingressos ainda não carregaram. Aguarde o LED verde, atualize a tela e tente a venda de novo.");
     return fbDb.runTransaction(function(tx){
       return tx.get(loteRef).then(function(snap){
         if(!snap.exists) throw new Error("Este lote não existe mais no banco. Atualize a tela e escolha o lote de novo.");
         var atual=snap.data(); atual.id=batch.id;
         if(loteSujo(atual)||loteVendidosDivergem(atual))
-          tx.set(loteRef,loteDoc(atual,true,ingressosServidorOk));
+          tx.set(loteRef,loteDoc(atual,true,escopoEventoServidorCarregado(ev.id)));
         return atual;
       });
     }).then(function(){
@@ -7745,7 +8678,12 @@ function testFirebase(){
   if(firebaseProjectMismatch(raw))
     return toast("Você colou outro projeto. Salve as configurações para recarregar no novo projeto e testar de novo.","err");
   state.config.firebaseConfig=raw; save(false);
-  if(!initFirebase(raw)) return toast("A biblioteca do Firebase não carregou. Verifique a internet e tente de novo.","err");
+  if(!initFirebase(raw)){
+    toast("Carregando o banco de dados para testar...");
+    garantirFirebase().then(function(){ testFirebase(); })
+    .catch(function(e){ toast((e&&e.message)||"A biblioteca do Firebase não carregou. Verifique a internet e tente de novo.","err"); });
+    return;
+  }
   toast("Testando a conexão com o banco do projeto "+firebaseProjectId()+"...");
   var r={regras:null,admin:null,login:!!fbAuthUser,perfil:!!fbProfileOk,erro:""};
   /* Leitura pública do ingresso virtual: só passa com as regras do
@@ -7982,8 +8920,17 @@ function activateFirestore(opts){
   if(raw&&firebaseProjectMismatch(raw))
     return toast("Você colou outro projeto. Salve as configurações para recarregar no novo projeto e tentar de novo.","err");
   if(raw) state.config.firebaseConfig=raw;
-  if(!fsConfigured()) return toast("Sem configuração do Firebase. Volte ao projeto padrão em Configurações → Banco de dados.","err");
-  if(!initFirebase()) return toast("A biblioteca do Firebase não carregou. Verifique a internet e tente de novo.","err");
+  if(!fsConfigured()) return toast("Sem configuração do Firebase. Volte ao projeto padrão em Configurações → Banco de dados.");
+  if(!initFirebase()&&!opts._jaEsperouBiblioteca){
+    toast("Carregando o banco de dados...");
+    garantirFirebase().then(function(){
+      opts._jaEsperouBiblioteca=true; activateFirestore(opts);
+    }).catch(function(){
+      opts._jaEsperouBiblioteca=true; activateFirestore(opts);
+    });
+    return;
+  }
+  if(!initFirebase()) return toast((typeof firebaseCargaErro!=="undefined"&&firebaseCargaErro)||"A biblioteca do Firebase não carregou. Verifique a internet e tente de novo.","err");
   if(me()&&!isAdmin()&&!opts.email)
     return toast("Só o administrador conecta o banco e migra os dados deste aparelho.","err");
   state.config.firebaseAtivo=true; save(false); watchAuth();
@@ -8113,7 +9060,14 @@ function activateFirestore(opts){
 function fetchPublicTicket(){
   var m=location.hash.match(/ingresso=([A-Za-z0-9_-]+)/);
   $("app").innerHTML='<div class="login-side" style="min-height:100vh"><div class="card login-card empty"><p>Carregando seu ingresso...</p></div></div>';
-  if(!initFirebase()||!m){ renderPublicNotFound(); return; }
+  if(!m){ renderPublicNotFound(); return; }
+  if(!initFirebase()){
+    /* 2.45: banco e QR baixam em paralelo na pagina publica. */
+    garantirQR().catch(function(){ return false; });
+    garantirFirebase().then(function(){ fetchPublicTicket(); })
+    .catch(function(e){ renderPublicErroCarga(e); });
+    return;
+  }
   fbDb.collection("ingressosPublicos").doc(m[1]).get().then(function(snap){
     if(!snap.exists){ renderPublicNotFound(); return; }
     var p=snap.data(), s=p.status||"ativo";
@@ -8132,7 +9086,17 @@ function fetchPublicTicket(){
       '</div></div></div></div>'+
       '<p class="small muted" style="text-align:center;margin-top:14px">Apresente este QR Code na portaria. Não compartilhe: depois da primeira entrada ele não libera de novo.</p></div>';
     afterRender();
-  }).catch(function(){ renderPublicNotFound(); });
+  }).catch(function(e){
+    if(/unavailable|network|offline|timeout/i.test(((e&&e.code)||"")+" "+((e&&e.message)||"")))
+      renderPublicErroCarga(e);
+    else renderPublicNotFound();
+  });
+}
+function renderPublicErroCarga(e){
+  $("app").innerHTML='<div class="login-side" style="min-height:100vh"><div class="card login-card empty">'+
+  '<h3 style="margin-bottom:8px">Não consegui carregar seu ingresso agora</h3>'+
+  '<p>'+esc((e&&e.message&&!/unavailable|network/i.test(e.message))?e.message:"Confira a internet do aparelho e tente de novo. Seu ingresso continua valendo; o código de 6 dígitos também entra na portaria.")+'</p>'+
+  '<button class="btn primary" style="margin-top:14px" onclick="fetchPublicTicket()">Tentar de novo</button></div></div>';
 }
 function renderPublicNotFound(){
   $("app").innerHTML='<div class="login-side" style="min-height:100vh"><div class="card login-card empty">'+
@@ -8167,7 +9131,9 @@ if(!fsMode()&&atribuirCodigo6Faltantes().length) save(false);
 render();
 if(localStorageCorrompido)
   toast("Os dados salvos neste aparelho estavam corrompidos e não puderam ser lidos. Guardei uma cópia do arquivo corrompido neste aparelho e comecei com a base vazia — entre com o login do banco para recuperar os dados sincronizados.","err");
-if(fsConfigured() && state.config.firebaseAtivo){ initFirebase(); watchAuth(); }
+/* 2.45: a primeira tela (login/cache/ingresso publico) ja abriu
+   acima; o Firebase baixa em seguida, sem bloquear. */
+if(fsConfigured() && state.config.firebaseAtivo){ watchAuth(); }
 else fbAuthPending=false;
 </script>
 </body>
