@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
-<meta name="bilheteria-version" content="2.45" />
+<meta name="bilheteria-version" content="2.46" />
 <meta name="referrer" content="no-referrer" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://unpkg.com https://www.gstatic.com https://www.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.emailjs.com https://www.google.com https://recaptcha.google.com; frame-src https://www.google.com https://recaptcha.google.com; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'" />
 <link rel="icon" href="data:," />
@@ -1839,7 +1839,7 @@ function renderLogin(){
         '<div class="field"><label>E-mail (login)</label><input id="login-email" type="email" autocomplete="email" placeholder="voce@email.com"></div>'+
         '<div class="field"><label>Senha</label><input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" onkeydown="if(event.key===\'Enter\')doLogin()"></div>'+
         '<button class="btn primary" style="width:100%" onclick="doLogin()">Entrar</button>'+
-        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.45</p>'+
+        '<p class="small muted" style="margin-top:14px">Esqueceu a senha ou ainda não tem login? Peça ao administrador para cadastrar ou redefinir em Usuários.</p><p class="small muted" style="margin-top:8px">Versão 2.46</p>'+
     '<div class="login-foot">'+
     '<details><summary>Trocar de projeto Firebase (opcional)</summary>'+
     '<div class="field" style="margin-top:8px"><label>Só cole outro firebaseConfig se quiser usar outro projeto. O padrão já é o '+esc(DEFAULT_FIREBASE_CONFIG.projectId)+'.</label>'+
@@ -1851,6 +1851,7 @@ function renderLogin(){
   +'</div></div>';
 }
 function doLogin(){
+  if(ui._saindo) return toast("Encerrando a sessão anterior com segurança. Aguarde um instante e entre de novo.","err");
   var email=$("login-email").value.trim().toLowerCase(), senha=$("login-senha").value;
   if(!email||!senha) return toast("Informe e-mail e senha para entrar.","err");
   if(bancoLigado()){ loginFirestore(email,senha); return; }
@@ -1862,6 +1863,12 @@ function doLogin(){
   render(); toast("Olá, "+u.nome+" ("+ROLE_LABEL[u.perfil]+")");
 }
 function doLogout(){
+  /* 2.46: sair/expirar bloqueia o auto-login do auth restaurado
+     ate o operador digitar a senha de novo. Sem isso, a abertura
+     com sessao expirada limpava a sessao, o Firebase restaurava o
+     usuario e o sistema entrava sozinho -- para o signOut atrasado
+     derrubar os listeners logo depois, deixando cache velho. */
+  ui._bloqueioAutoLogin=true;
   stopListeners();
   /* Cache do Firestore: ao sair, apaga do aparelho os dados que ja
      estao no banco (clientes, ingressos, configuracoes). No modo
@@ -1885,17 +1892,18 @@ function doLogout(){
   save(false); flushSaveLocal();
   fbAuthUser=null; ui.view="painel";
   if(sincronizado&&window.firebase&&firebase.apps.length&&fbDb){
+    ui._saindo=true;
     var recarregar=function(){ location.reload(); };
     setTimeout(recarregar,1800);
     try{
-      firebase.auth().signOut().catch(function(){})
+      sairAuth()
         .then(function(){ return fbDb.terminate(); })
         .then(function(){ return firebase.firestore().clearPersistence(); })
         .then(recarregar).catch(recarregar);
     }catch(e){ recarregar(); }
     render(); return;
   }
-  if(window.firebase&&firebase.apps.length){ try{firebase.auth().signOut();}catch(e){} }
+  if(window.firebase&&firebase.apps.length){ try{sairAuth();}catch(e){} }
   render();
 }
 /* Sessao expira apos 12h sem uso (aparelho do balcao/portaria). */
@@ -5730,7 +5738,7 @@ function exportBackup(jaCarregouHistorico){
   save();
   var cfg=Object.assign({},state.config);
   delete cfg.firebaseConfig; delete cfg.emailChavePublica; delete cfg.appCheckSiteKey;
-  var dados={versao:"2.45",exportadoEm:new Date().toISOString(),config:cfg,
+  var dados={versao:"2.46",exportadoEm:new Date().toISOString(),config:cfg,
     usuarios:state.users.map(function(u){ return {id:u.id,nome:u.nome,email:u.email,
       whatsapp:u.whatsapp||"",perfil:u.perfil,ativo:u.ativo!==false,
       permissoes:u.permissoes,comissaoModo:u.comissaoModo||"padrao",
@@ -6477,7 +6485,18 @@ function saveFirebaseFromLogin(){
   ui.firebaseStatus=null; watchAuth(); render();
   toast("Firestore configurado neste aparelho. Entre com seu e-mail e senha de operador.");
 }
-function loginFirestore(email,senha,jaEsperouBiblioteca){
+function loginFirestore(email,senha,jaEsperouBiblioteca,jaEsperouSaida){
+  /* 2.46: o signOut da sessao expirada/anterior e assincrono. Entrar
+     antes dele resolver fazia o signOut velho derrubar o login novo
+     e parar os listeners recem-abertos: a tela ficava com o cache
+     velho (sem o evento ativo) parecendo conectada. Login novo so
+     comeca depois que a saida anterior termina. */
+  if(typeof saidaAuthPendente!=="undefined"&&saidaAuthPendente&&!jaEsperouSaida){
+    toast("Encerrando a sessão anterior...");
+    saidaAuthPendente.then(function(){
+      loginFirestore(email,senha,jaEsperouBiblioteca,true); });
+    return;
+  }
   if(!initFirebase()&&!jaEsperouBiblioteca&&!firebaseProjectMismatch()){
     /* 2.45: primeira tela nao espera o Firebase; tocar Entrar
        espera a biblioteca na fila (sem guardar senha em arquivo). */
@@ -6511,6 +6530,7 @@ function loginFirestore(email,senha,jaEsperouBiblioteca){
         || "A biblioteca do Firebase não carregou. Verifique a internet e toque em Entrar para tentar de novo."),"err");
   }
   ui.firebaseStatus="verificando"; updateDbLed();
+  ui._bloqueioAutoLogin=false;
   ui._senhaLogin=senha;
   toast("Entrando com o login do banco de dados...");
   firebase.auth().signInWithEmailAndPassword(email,senha)
@@ -6546,6 +6566,24 @@ function loginFirestore(email,senha,jaEsperouBiblioteca){
     });
 }
 var authWatching=false, authWatchCarregando=false;
+/* 2.46: serializa login/sessao. handleAuthUser era chamado duas
+   vezes por login (direto e pelo onAuthStateChanged), reiniciando
+   os listeners no meio; e signOut solto corria com o login novo.
+   Geracao invalida confirmacao velha, dedupe junta chamadas do
+   mesmo uid e toda saida fica registrada para o login aguardar. */
+var authGeracao=0, authTratandoUid="", authTratandoPromise=null,
+    saidaAuthPendente=null;
+function registrarSaidaAuth(p){
+  var q=Promise.resolve(p).catch(function(){});
+  saidaAuthPendente=q;
+  q.then(function(){ if(saidaAuthPendente===q) saidaAuthPendente=null; });
+  return q;
+}
+function sairAuth(){
+  authGeracao++;
+  try{ return registrarSaidaAuth(firebase.auth().signOut()); }
+  catch(e){ return Promise.resolve(); }
+}
 function watchAuth(){
   if(authWatching||authWatchCarregando) return;
   if(!initFirebase()){
@@ -6562,7 +6600,20 @@ function watchAuth(){
   authWatching=true;
   firebase.auth().onAuthStateChanged(function(user){
     fbAuthUser=user; fbAuthPending=false;
-    if(!user){ fbProfileOk=false; fbProfileUid=""; stopListeners(); updateDbLed(); return; }
+    if(!user){
+      var estavaConectado=fbProfileOk&&!!state.sessionUserId;
+      fbProfileOk=false; fbProfileUid=""; stopListeners();
+      /* 2.46: login do banco caiu com a tela logada (ex.: signOut
+         atrasado): nao deixar cache velho fingindo "Conectado".
+         Volta para a tela de login com o motivo. Saida intencional
+         e sessao expirada ja limparam a sessao antes, nao caem aqui. */
+      if(estavaConectado&&!ui._saindo){
+        state.sessionUserId=null; state.sessionAt=0; save(false);
+        toast("A conexão com o banco caiu e a sessão foi encerrada. Entre de novo para carregar os dados atuais.","err");
+        render();
+      }
+      updateDbLed(); return;
+    }
     if(!bancoLigado()){ fbProfileOk=false; fbProfileUid=""; updateDbLed(); return; }
     if(ui.activatingFirestore) return; /* a ativação cuida da migração */
     handleAuthUser(user);
@@ -6575,23 +6626,35 @@ function watchAuth(){
    - Perfil não existe e não é administrador: sai e explica, sem deixar
      uma sessão pela metade que o banco recusaria em toda gravação. */
 function handleAuthUser(user){
-  if(!user||!initFirebase()) return;
-  if(fbProfileOk&&fbProfileUid===user.uid&&state.sessionUserId===user.uid) return;
+  if(!user||!initFirebase()) return Promise.resolve();
+  if(fbProfileOk&&fbProfileUid===user.uid&&state.sessionUserId===user.uid)
+    return Promise.resolve();
+  if(authTratandoPromise&&authTratandoUid===user.uid)
+    return authTratandoPromise;
+  if(ui._bloqueioAutoLogin&&!ui._senhaLogin&&!ui.activatingFirestore){
+    fbProfileOk=false; fbProfileUid="";
+    if(state.sessionUserId){ state.sessionUserId=null; state.sessionAt=0; save(false); }
+    sairAuth(); render();
+    return Promise.resolve();
+  }
+  var geracao=++authGeracao;
+  authTratandoUid=user.uid;
   fbAuthUser=user;
-  fbDb.collection("usuarios").doc(user.uid).get().then(function(snap){
+  var promessa=fbDb.collection("usuarios").doc(user.uid).get().then(function(snap){
+    if(geracao!==authGeracao) return; /* saida/login mais novo venceu */
     if(snap.exists){
       var p=snap.data();
       if(p.ativo!==true){
         fbProfileOk=false; fbProfileUid="";
         toast("Este usuário foi desativado. Fale com o administrador.","err");
-        firebase.auth().signOut(); state.sessionUserId=null; save(false); render(); return;
+        sairAuth(); state.sessionUserId=null; save(false); render(); return;
       }
       if(state.sessionUserId===user.uid&&sessionExpired()
           &&!ui._senhaLogin&&!ui.activatingFirestore){
         fbProfileOk=false; fbProfileUid="";
         state.sessionUserId=null; state.sessionAt=0; save(false);
         toast("Sessão expirada por segurança. Entre de novo.","err");
-        firebase.auth().signOut(); render(); return;
+        sairAuth(); render(); return;
       }
       var eraLogin=!me()||state.sessionUserId!==user.uid;
       var local=userById(user.uid);
@@ -6632,18 +6695,28 @@ function handleAuthUser(user){
     toast(localOutro
       ? "Seu login do banco existe, mas o administrador ainda não cadastrou seu perfil em Usuários. Peça para ele cadastrar você e tente entrar de novo."
       : "Este login existe no banco, mas não tem perfil de operador cadastrado. Entre com o e-mail do administrador ou peça o cadastro em Usuários.","err");
-    firebase.auth().signOut();
+    sairAuth();
     if(!me()) render(); else updateDbLed();
   }).catch(function(e){
+    if(geracao!==authGeracao) return;
     fbProfileOk=false; fbProfileUid="";
     if(/permission-denied/.test((e&&e.code)||"")) ui.firebaseStatus="regras-faltando";
     else if(/unavailable|network|offline/i.test(((e&&e.code)||"")+" "+((e&&e.message)||""))) ui.firebaseStatus="sem-conexao";
     toast("Não consegui confirmar seu perfil no banco: "+fsErr(e),"err");
     if(!me()) render(); else { render(); }
   });
+  authTratandoPromise=promessa;
+  promessa.then(function(){
+    if(authTratandoPromise===promessa){
+      authTratandoPromise=null; authTratandoUid=""; }
+  });
+  return promessa;
 }
 /* ---- Tempo real ---- */
-function stopListeners(){ fbUnsubs.forEach(function(u){try{u();}catch(e){}}); fbUnsubs=[];
+var listenersGeracao=0, eventosWatchdogTimer=null;
+function stopListeners(){ listenersGeracao++;
+  clearTimeout(eventosWatchdogTimer);
+  fbUnsubs.forEach(function(u){try{u();}catch(e){}}); fbUnsubs=[];
   if(typeof pararOuvintesIngressos==="function") pararOuvintesIngressos();
   fbServerOk=false; fbFromCache=false; fbListenerErrors={}; fbListenerError="";
   servidorCarregado={}; ui.configServidorConfirmada=false;
@@ -6668,9 +6741,9 @@ function telaAfetadaPorColecao(colecao,view){
   if(telas==="*") return true;
   return telas.indexOf(view)>=0;
 }
-var renderColecoesPendentes={};
+var renderColecoesPendentes={}, renderAdiamentos=0;
 function scheduleRender(colecao){
-  if(colecao) renderColecoesPendentes[colecao]=true;
+  if(colecao){ renderColecoesPendentes[colecao]=true; renderAdiamentos=0; }
   clearTimeout(fbRenderTimer);
   fbRenderTimer=setTimeout(function(){
     var cols=Object.keys(renderColecoesPendentes);
@@ -6682,11 +6755,18 @@ function scheduleRender(colecao){
     var a=document.activeElement;
     var digitando=a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)
       &&a.type!=="checkbox"&&a.type!=="radio";
-    if(digitando||ui.scannerOn||ui.pendingCasal){
-      /* Adia sem apagar formulario/portaria e tenta de novo. */
+    /* 2.46: foco parado num campo/seletor nao pode adiar o
+       redesenho para sempre (Painel preso no cache velho). Digitar
+       adia no maximo 4 vezes (~5s); scanner/casal pendente segue
+       adiando, e o formulario e capturado/restaurado no render. */
+    var soDigitando=digitando&&!ui.scannerOn&&!ui.pendingCasal;
+    if((digitando||ui.scannerOn||ui.pendingCasal)
+        &&!(soDigitando&&renderAdiamentos>=4)){
+      if(soDigitando) renderAdiamentos++;
       scheduleRenderRetry();
       return;
     }
+    renderAdiamentos=0;
     renderColecoesPendentes={};
     capturarFormularioAtual();
     ui.restaurarRascunho=true;
@@ -7473,6 +7553,7 @@ function ouvirIngressosEvento(eventoId){
         if(fbEverServerOk) fbServerOk=false;
       }
       updateDbLed();
+      if(md.fromCache&&ingressosEscopo.servidor[eventoId]) return;
       registrarIngressosEvento(snapToArray(snap),eventoId,!md.fromCache);
       save(false);
       migrarCodigo6Admin(); regularizarLegadosAdmin();
@@ -7680,6 +7761,10 @@ function startListeners(){
        ainda esta a caminho (conectando). */
     fbUnsubs.push(query.onSnapshot({includeMetadataChanges:true},function(snap){
       var md=snap.metadata||{};
+      /* 2.46: reassinar listener entrega primeiro o cache velho;
+         se o servidor ja confirmou esta colecao nesta sessao, o
+         cache nao pode sobrescrever o dado fresco na tela. */
+      if(md.fromCache&&servidorCarregado[col]){ updateDbLed(); return; }
       if(!md.fromCache){
         servidorCarregado[col]=true;
         delete fbListenerErrors[col];
@@ -7827,10 +7912,43 @@ function startListeners(){
       if(fbProfileOk&&(!eu||eu.ativo!==true)){
         fbProfileOk=false; fbProfileUid=""; state.sessionUserId=null; save(false);
         toast("Seu usuário foi desativado pelo administrador.","err");
-        try{firebase.auth().signOut();}catch(e){}
+        try{sairAuth();}catch(e){}
         render();
       }
       regularizarLegadosAdmin(); });
+  /* 2.46: eventos sao poucos documentos e decidem Painel/Portaria/
+     Vender. Se o listener nao confirmar o servidor em ~6s (cache
+     preso, reassinar no meio do login), le eventos uma unica vez
+     do servidor e aplica igual ao snapshot. Sem loop: uma vez por
+     abertura de listeners, e so se ainda nao confirmou. */
+  var geracaoListeners=listenersGeracao;
+  clearTimeout(eventosWatchdogTimer);
+  eventosWatchdogTimer=setTimeout(function(){
+    if(geracaoListeners!==listenersGeracao||!fsMode()
+        ||servidorCarregado.eventos) return;
+    fbDb.collection("eventos").get({source:"server"}).then(function(snap){
+      if(geracaoListeners!==listenersGeracao||!fsMode()) return;
+      var arr=snapToArray(snap);
+      rawServidor.eventos=JSON.parse(JSON.stringify(arr));
+      state.events=arr; markSynced("eventos",state.events); save(false);
+      servidorCarregado.eventos=true;
+      delete fbListenerErrors.eventos;
+      fbListenerError=Object.keys(fbListenerErrors).length
+        ? fbListenerErrors[Object.keys(fbListenerErrors)[0]] : "";
+      fbServerOk=!fbListenerError; fbEverServerOk=true; fbFromCache=false;
+      state.syncedFirestore=true;
+      reconciliarIngressosAtivos();
+      updateDbLed();
+      scheduleRender("eventos");
+    }).catch(function(e){
+      if(geracaoListeners!==listenersGeracao) return;
+      console.warn("eventos/watchdog",e&&e.message);
+      fbListenerErrors.eventos=(e&&e.code)||"erro de sincronização";
+      fbListenerError=fbListenerErrors.eventos;
+      fbServerOk=false;
+      updateDbLed();
+    });
+  },6000);
 }
 /* ---- Sincronização de eventos/lotes/config/auditoria (diff) ---- */
 function fsDiffSync(force){
@@ -8937,7 +9055,7 @@ function activateFirestore(opts){
 
   /* Já conectado de verdade: o botão só migra o que estiver local. */
   if(fsMode()&&!opts.email){
-    ui.activatingFirestore=true; updateDbLed();
+    ui.activatingFirestore=true; ui._bloqueioAutoLogin=false; updateDbLed();
     toast("Migrando os dados deste aparelho para o banco...");
     var idMap0={}; idMap0[me().id]=fbAuthUser.uid;
     state.users.forEach(function(u){ if(!idMap0[u.id]) idMap0[u.id]=u.id; });
@@ -8975,7 +9093,7 @@ function activateFirestore(opts){
   if(!me()||isAdmin()) state.sessionUserId=adminLocal.id;
   save(false);
 
-  ui.activatingFirestore=true; updateDbLed();
+  ui.activatingFirestore=true; ui._bloqueioAutoLogin=false; updateDbLed();
   toast(opts.mode==="entrar"||jaAuth
     ? "Entrando com o administrador do banco e migrando os dados deste aparelho..."
     : "Criando o administrador no banco e migrando os dados deste aparelho...");
